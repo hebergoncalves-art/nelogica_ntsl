@@ -1,0 +1,18 @@
+input
+  Mini("WINFUT", feedBMF);
+  Cheio("INDFUT", feedBMF);
+
+begin
+  // As séries auxiliares seguem o período gráfico. O teste de preço
+  // suprime valores vazios, mas o alinhamento da barra depende do Profit.
+  if (GraphicInterval() = itMinute) and
+     (Mini.GetAsset <> Cheio.GetAsset) and
+     (Mini.Close > 0) and (Cheio.Close > 0) then
+  begin
+    Plot(Mini.Volume + Cheio.Volume);
+    SetPlotType(1, 1);
+    SetPlotColor(1, clWhite);
+  end
+  else
+    NoPlot(1);
+end;
