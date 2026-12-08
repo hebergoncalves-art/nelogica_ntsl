@@ -1,0 +1,94 @@
+const
+  UsarSampleVWAP = False; // Ativar após a comparação com VWAP(1) no Profit.
+
+input
+  DV(0.50);
+
+var
+  inicioPregao : Boolean;
+  primeiroPlot, primeiroPlotInativo, banda, numeroPlot : Integer;
+  vwapDiaria, precoTipico, quantidadeBarra, quantidadeTotal : Float;
+  mediaPonderada, somaDesviosQuadraticos, diferenca : Float;
+  passo, multiplicador, superior, inferior : Float;
+
+begin
+  if GraphicInterval() = itMinute then
+  begin
+    inicioPregao := True;
+    primeiroPlot := 1;
+    if CurrentBar > 0 then
+    begin
+      inicioPregao := Date <> Date[1];
+      primeiroPlot := primeiroPlot[1];
+      if inicioPregao then
+        primeiroPlot := 9 - primeiroPlot;
+    end;
+
+    // Reconstituir o estado da barra aberta a partir da barra anterior.
+    quantidadeTotal := 0;
+    mediaPonderada := 0;
+    somaDesviosQuadraticos := 0;
+    if not inicioPregao then
+    begin
+      quantidadeTotal := quantidadeTotal[1];
+      mediaPonderada := mediaPonderada[1];
+      somaDesviosQuadraticos := somaDesviosQuadraticos[1];
+    end;
+
+    quantidadeBarra := Quantity;
+    if quantidadeBarra > 0 then
+    begin
+      precoTipico := (High + Low + Close) / 3;
+      quantidadeTotal := quantidadeTotal + quantidadeBarra;
+      diferenca := precoTipico - mediaPonderada;
+      mediaPonderada := mediaPonderada + diferenca * (quantidadeBarra / quantidadeTotal);
+      somaDesviosQuadraticos := somaDesviosQuadraticos +
+        quantidadeBarra * diferenca * (precoTipico - mediaPonderada);
+    end;
+
+    // Conjuntos 1 a 7 e 8 a 14, alternados a cada pregão.
+    primeiroPlotInativo := 9 - primeiroPlot;
+    for numeroPlot := 0 to 6 do
+      NoPlot(primeiroPlotInativo + numeroPlot);
+
+    vwapDiaria := VWAP(1);
+    if vwapDiaria > 0 then
+    begin
+      PlotN(primeiroPlot, vwapDiaria);
+      SetPlotColor(primeiroPlot, clBlue);
+      SetPlotWidth(primeiroPlot, 2);
+    end
+    else
+      NoPlot(primeiroPlot);
+
+    if (vwapDiaria > 0) and (DV > 0) and (quantidadeTotal > 0) then
+    begin
+      passo := DV * Sqrt(Max(0, somaDesviosQuadraticos / quantidadeTotal));
+      for banda := 1 to 3 do
+      begin
+        if UsarSampleVWAP then
+        begin
+          multiplicador := banda * DV;
+          superior := SampleVWAP(multiplicador);
+          inferior := SampleVWAP(-multiplicador);
+        end
+        else
+        begin
+          superior := vwapDiaria + banda * passo;
+          inferior := vwapDiaria - banda * passo;
+        end;
+
+        PlotN(primeiroPlot + banda, superior);
+        SetPlotColor(primeiroPlot + banda, clRed);
+        PlotN(primeiroPlot + 3 + banda, inferior);
+        SetPlotColor(primeiroPlot + 3 + banda, clGreen);
+      end;
+    end
+    else
+      for numeroPlot := 1 to 6 do
+        NoPlot(primeiroPlot + numeroPlot);
+  end
+  else
+    for numeroPlot := 1 to 14 do
+      NoPlot(numeroPlot);
+end;
