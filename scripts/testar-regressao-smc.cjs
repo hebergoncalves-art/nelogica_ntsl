@@ -31,6 +31,7 @@ const acceptedAdvancedLiquiditySource = execFileSync('git', ['show', `6fad88b:${
 const acceptedBreakerSource = execFileSync('git', ['show', `d8cf9f7:${path}`], { cwd: root });
 const acceptedStructuralBBSource = execFileSync('git', ['show', `b214fd3:${path}`], { cwd: root });
 const acceptedManagedBBSource = execFileSync('git', ['show', `86d7cf7:${path}`], { cwd: root });
+const preAbsorptionSource = execFileSync('git', ['show', `219533cb97401ef59ecd315b486c61328a561c89:${path}`], { cwd: root });
 const candidate = readFileSync(join(root, path));
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -214,7 +215,7 @@ function calcDate(date, days) {
   return (value.getUTCFullYear() - 1900) * 10000 + (value.getUTCMonth() + 1) * 100 + value.getUTCDate();
 }
 
-function runtime(program, bars, overrides = {}, tick = 1) {
+function runtime(program, bars, overrides = {}, tick = 1, minutes = 5) {
   const { variables, constants, series, execute } = program;
   const inputs = { ...program.inputs, ...Object.fromEntries(Object.entries(overrides).map(([key, value]) => [key.toLowerCase(), value])) };
   const values = new Map();
@@ -225,7 +226,8 @@ function runtime(program, bars, overrides = {}, tick = 1) {
     else if (series.has(name)) values.set(name, []);
     else values.set(name, defaultValue(type));
   }
-  const candleFields = { open: 0, high: 1, low: 2, close: 3, date: 4, time: 5, volume: 6 };
+  const candleFields = { open: 0, high: 1, low: 2, close: 3, date: 4, time: 5, volume: 6,
+    agressionvolbuy: 7, agressionvolsell: 8 };
   let index = 0;
   let last = false;
   let drawing;
@@ -241,6 +243,7 @@ function runtime(program, bars, overrides = {}, tick = 1) {
       if (name === 'currentbar') return index;
       if (name === 'lastbaronchart') return last;
       if (name === 'minpriceincrement') return tick;
+      if (name === 'itminute') return 1;
       if (Object.hasOwn(candleFields, name)) return bars[index - lag]?.[candleFields[name]] ?? 0;
       if (Object.hasOwn(inputs, name)) return inputs[name];
       if (Object.hasOwn(constants, name)) return constants[name];
@@ -265,6 +268,10 @@ function runtime(program, bars, overrides = {}, tick = 1) {
       if (name === 'mod') return args[0] % args[1];
       if (name === 'max') return Math.max(...args);
       if (name === 'min') return Math.min(...args);
+      if (name === 'floor') return Math.floor(...args);
+      if (name === 'ceiling') return Math.ceil(...args);
+      if (name === 'graphicinterval') return 1;
+      if (name === 'graphicoffset') return minutes;
       if (name === 'round') return Math.sign(args[0]) * Math.round(Math.abs(args[0]));
       if (name === 'floattostring') return args[0].toFixed(args[1]);
       if (name === 'calcdate') return calcDate(...args);
@@ -309,6 +316,7 @@ const integrationDefaults = {
   filtrofvg_bb: 0, filtroidm_bb: 0, filtroflip_bb: 0, filtrovolumebb: 0, filtrofibbb: 0,
   fibpreferencialbb: 61.8, fibextremobb: 81.8, maxdistbarrasflipbb: 10,
   mostrarscoresmc: false, alertassmc: false, alertasfvg: false,
+  habilitarabsorcaoexaustao: false, alertasabsorcaoexaustao: false, perfilabsorcaoexaustao: 0,
 };
 // As regressões executam a lógica atual com os defaults anteriores.
 const updated = { ...integrated, inputs: { ...acceptedManagedBB.inputs, ...integrationDefaults } };
@@ -767,7 +775,187 @@ function idmSecondBOS(level = 110) {
   };
 }
 
+function aggressionFixture({ side = 1, kind = 'ABS', days = 5, regions = ['OB'],
+  response = 'reverse', minutes = 5, repeat = false, alertsEnabled = false, firstRealtimeOffset = 1,
+  profile = 0, signalCandle, firstAttempt, highReferenceCandles = 0, reactionLag = 1 } = {}) {
+  const regular = [100, 101, 99, 100, 60, 40];
+  const first = [100, 102, 99, 100, 100, 80];
+  const absorption = [100, 103, 99, 100, 200, 10];
+  const exhaustion = [100, 103, 99, 100, 45, 30];
+  const reaction = {
+    reverse: [100, 101, 95, 96, 60, 40],
+    continue: [100, 108, 99, 107, 60, 40],
+    none: regular,
+  }[response];
+  const bars = [];
+  const candle = ([open, high, low, close, buy, sell], day, minute) => {
+    const fields = side === 1 ? [open, high, low, close] : [200 - open, 200 - low, 200 - high, 200 - close];
+    bars.push([...fields, calcDate(1261102, day), 900 + minute, buy + sell,
+      side === 1 ? buy : sell, side === 1 ? sell : buy]);
+  };
+  for (let day = 0; day < days; day++)
+    for (let minute = 0; minute < 30; minute += minutes) {
+      const reference = bars.length < highReferenceCandles ? [100, 101, 99, 100, 100, 40] : regular;
+      candle(reference, day, minute);
+    }
+  candle(kind === 'EXH' ? (firstAttempt ?? first) : regular, days, 0);
+  const target = bars.length;
+  const event = signalCandle ?? (kind === 'ABS' ? absorption : exhaustion);
+  [event, ...Array(reactionLag - 1).fill(regular), reaction, regular, regular, regular].forEach((row, n) => {
+    candle(row, days, (n + 1) * minutes);
+  });
+  const model = runtime(integrated, bars, {
+    PeriodoSwing: 50, MostrarBlocosSwing: false, AlertasFVG: false, AlertasSMC: false,
+    HabilitarCapturasLiquidez: regions.includes('LQ'), FonteSwingExterno: false, FonteSwingInterno: false,
+    AlertasAbsorcaoExaustao: alertsEnabled, PerfilAbsorcaoExaustao: profile,
+  }, 1, minutes);
+
+  const alerts = [];
+  const drawings = bars.map((_, index) => {
+    if (index === target + 1) {
+      const sign = side === 1 ? -1 : 1;
+      const activation = target - 2;
+      const limits = side === 1 ? [101, 103] : [97, 99];
+      if (regions.includes('OB')) {
+        const frame = (index + 1) % 3;
+        const lane = frame * 2 + 1;
+        const slot = lane * 100 + 1;
+        model.set('carimbosblocos', target, frame);
+        model.set('quantidadesblocos', 1, lane);
+        model.set('direcoes', sign, slot);
+        model.set('criacoesblocos', activation, slot);
+        model.set('inferioresblocos', limits[0], slot);
+        model.set('superioresblocos', limits[1], slot);
+      }
+      if (regions.includes('BB')) {
+        const lane = side === 1 ? 4 : 3;
+        const slot = (lane - 1) * 100;
+        model.set('bbzonausados', 1, lane);
+        model.set('bbzonafim', -1, slot);
+        model.set('bbzonaativacao', activation, slot);
+        model.set('bbzonalo', limits[0], slot);
+        model.set('bbzonahi', limits[1], slot);
+      }
+      if (regions.includes('LQ')) {
+        const lane = side === 1 ? 1 : 2;
+        const slot = (lane - 1) * 100;
+        model.set('lqtotalniveis', 1, lane);
+        model.set('lqestado', model.get('lqativo'), slot);
+        model.set('lqativacao', activation, slot);
+        model.set('lqticks', side === 1 ? 102 : 98, slot);
+        model.set('lqprimeirafonte', -1, slot);
+      }
+    }
+    const isSignal = ([name, label]) => name === 'plottext' && /^(ABS|EXH) /.test(label);
+    const isAlert = ([name]) => name === 'alert';
+    const isLast = index >= target + firstRealtimeOffset;
+    const output = model.step(index, isLast);
+    const signals = output.filter(isSignal);
+    alerts.push(output.filter(isAlert));
+    if (repeat) {
+      const replayed = model.step(index, isLast);
+      assert.deepEqual(replayed.filter(isSignal), [], `reavaliação da barra ${index}`);
+      assert.deepEqual(replayed.filter(isAlert), [], `alarme repetido na barra ${index}`);
+    }
+    return signals;
+  });
+  return { model, target, drawings, alerts };
+}
+
 const cases = {
+  AE01() {
+    const bars = generated(500);
+    const prior = runtime(compile(preAbsorptionSource), bars);
+    const current = runtime(integrated, bars, { HabilitarAbsorcaoExaustao: false });
+    assert.equal(integrated.inputs.habilitarabsorcaoexaustao, true);
+    assert.equal(integrated.inputs.alertasabsorcaoexaustao, false);
+    assert.equal(Object.hasOwn(integrated.inputs, 'mostrardiagnosticoabsorcaoexaustao'), false);
+    bars.forEach((_, index) => assert.deepEqual(current.step(index), prior.step(index), `barra ${index}`));
+    return 'saídas equivalentes à revisão anterior com a camada desligada';
+  },
+  AE02() {
+    for (const minutes of [1, 5])
+      for (const side of [1, -1]) {
+        const { model, target, drawings } = aggressionFixture({ side, minutes, repeat: true });
+        const text = side === 1 ? 'ABS venda OB' : 'ABS compra OB';
+        assert.deepEqual(drawings.flat().map((entry) => entry[1]), [text]);
+        assert.equal(drawings[target + 2][0][1], text);
+        assert.equal(model.get('aepublicados'), 1);
+        assert.equal(model.element('aeeventolado', 0), -side);
+        assert.equal(model.element('aeeventocandidato', 0), 900 + minutes);
+        assert.equal(model.element('aeeventoconfirmacao', 0), 900 + 2 * minutes);
+        assert.equal(model.element('aecachepercentil', 18 + (side === 1 ? 0 : 48)), 60);
+      }
+    return 'absorção espelhada em 1 e 5 minutos, sem duplicar em reavaliação';
+  },
+  AE03() {
+    for (const options of [{ regions: [] }, { days: 4 }, { response: 'continue' },
+      { kind: 'EXH', response: 'none' }]) {
+      const { model, drawings } = aggressionFixture(options);
+      assert.deepEqual(drawings.flat(), [], JSON.stringify(options));
+      assert.equal(model.get('aepublicados'), 0);
+    }
+    const { drawings, target } = aggressionFixture({ kind: 'EXH' });
+    assert.equal(drawings[target + 2][0][1], 'EXH venda OB');
+    return 'exaustão validada e supressão por falta de região, histórico, reação ou continuidade';
+  },
+  AE04() {
+    const { drawings } = aggressionFixture({ regions: ['OB', 'BB', 'LQ'] });
+    assert.deepEqual(drawings.flat().map((entry) => entry[1]), ['ABS venda BSL']);
+    const breaker = aggressionFixture({ regions: ['OB', 'BB'], side: -1 });
+    assert.deepEqual(breaker.drawings.flat().map((entry) => entry[1]), ['ABS compra Breaker']);
+    return 'prioridade entre liquidez, Breaker e OB';
+  },
+  AE05() {
+    for (const kind of ['ABS', 'EXH'])
+      for (const side of [1, -1]) {
+        const live = aggressionFixture({ kind, side, alertsEnabled: true, repeat: true });
+        const silent = aggressionFixture({ kind, side, repeat: true });
+        assert.deepEqual(live.drawings, silent.drawings);
+        const alarm = ['alert', side === 1 ? 'clred' : 'clgreen'];
+        assert.deepEqual(live.alerts[live.target + 2], [alarm]);
+        assert.deepEqual(live.alerts.flat(), [alarm]);
+        assert.deepEqual(silent.alerts.flat(), []);
+
+        for (const firstRealtimeOffset of [2, 3]) {
+          const loaded = aggressionFixture({ kind, side, alertsEnabled: true, firstRealtimeOffset });
+          assert.deepEqual(loaded.drawings, live.drawings);
+          assert.deepEqual(loaded.alerts.flat(), []);
+        }
+      }
+    const unconfirmed = aggressionFixture({ alertsEnabled: true, response: 'none' });
+    assert.deepEqual(unconfirmed.alerts.flat(), []);
+    return 'alarme independente para ABS e EXH nos dois sentidos, na primeira barra nova e sem repetição';
+  },
+  AE06() {
+    assert.equal(integrated.inputs.perfilabsorcaoexaustao, 0);
+    const labels = (result) => result.drawings.flat().map((entry) => entry[1]);
+    const options = { signalCandle: [100, 103, 99, 100, 80, 10], highReferenceCandles: 4 };
+    const strict = aggressionFixture(options);
+    const balanced = aggressionFixture({ ...options, profile: 1 });
+    assert.deepEqual(labels(strict), []);
+    assert.deepEqual(labels(balanced), ['ABS venda OB']);
+    assert.equal(strict.model.element('aecachepercentil', 18), 100);
+    assert.equal(balanced.model.element('aecachepercentil', 18), 60);
+    const invalid = aggressionFixture({ ...options, profile: 99 });
+    assert.deepEqual(labels(invalid), labels(balanced));
+    assert.equal(invalid.model.get('aeprazoreacao'), 5);
+
+    const exhaustion = {
+      kind: 'EXH', firstAttempt: [100, 102, 99, 100, 72, 60], signalCandle: [100, 103, 99, 100, 54, 30],
+    };
+    assert.deepEqual(labels(aggressionFixture(exhaustion)), []);
+    assert.deepEqual(labels(aggressionFixture({ ...exhaustion, profile: 1 })), ['EXH venda OB']);
+
+    for (const [profile, reactionLag] of [[0, 3], [1, 5], [2, 7]]) {
+      const confirmed = aggressionFixture({ profile, reactionLag });
+      assert.equal(confirmed.drawings[confirmed.target + reactionLag + 1][0][1], 'ABS venda OB');
+      assert.deepEqual(labels(aggressionFixture({ profile, reactionLag: reactionLag + 1 })), []);
+      assert.deepEqual(labels(aggressionFixture({ profile, regions: [] })), []);
+      assert.deepEqual(labels(aggressionFixture({ profile, response: 'none' })), []);
+    }
+    return 'percentis e exaustão por perfil, prazos inclusivos de 3/5/7 e fallback para Balanceado';
+  },
   B01() {
     assert.equal(sha(baseline), 'adb3ce8479a06291df0eb32ce4bddd15dc2ee3919d296cdd54be5ce45ec6ab94');
     assert.deepEqual(Object.entries(updated.inputs).slice(0, 26), Object.entries(original.inputs));
@@ -860,6 +1048,9 @@ const cases = {
       ['maxbarrasfiltrofvg_bb', 2], ['filtrofvg_bb', 0], ['filtroidm_bb', 0], ['filtroflip_bb', 0],
       ['filtrovolumebb', 0], ['filtrofibbb', 0], ['fibpreferencialbb', 61.8], ['fibextremobb', 81.8],
       ['maxdistbarrasflipbb', 10], ['mostrarscoresmc', false], ['alertassmc', false], ['alertasfvg', false],
+      ['habilitarabsorcaoexaustao', false],
+      ['alertasabsorcaoexaustao', false],
+      ['perfilabsorcaoexaustao', 0],
     ]);
     assert.equal(sha(acceptedManagedBBSource), '5f4d48907bbf0ffba490d63e91889e5f66ba61669957083403d83ef278d7e817');
     assert.deepEqual(Object.entries(updated.inputs).slice(0, Object.keys(acceptedManagedBB.inputs).length),
@@ -3092,6 +3283,7 @@ const cases = {
       filtrofibbb: 1,
       mostrarscoresmc: true,
       alertasfvg: true,
+      habilitarabsorcaoexaustao: true,
     };
     assert.deepEqual(Object.entries(integrated.inputs), Object.entries({ ...updated.inputs, ...expectedDefaults }));
     for (const tick of [5, 0.5]) {
@@ -3099,7 +3291,8 @@ const cases = {
         [open * tick, high * tick, low * tick, close * tick, ...attributes]);
       const model = runtime(integrated, bars, {}, tick);
       const trace = bars.map((_, bar) => model.step(bar, bar === bars.length - 1));
-      for (const flag of ['exibefvg', 'calculaobswing', 'flipcalcula', 'idmcalcula', 'lqcalcula', 'bbrevcalcula', 'unicorncalcula']) {
+      for (const flag of ['exibefvg', 'calculaobswing', 'flipcalcula', 'idmcalcula', 'lqcalcula', 'bbrevcalcula',
+        'unicorncalcula', 'aecalcula']) {
         assert.equal(model.get(flag), true, flag);
       }
       assert.equal(model.get('periodo'), 10);
