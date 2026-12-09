@@ -384,7 +384,35 @@ input
   AlertasSMC(False);
   AlertasFVG(True);
 
+  HabilitarAbsorcaoExaustao(True);
+  AlertasAbsorcaoExaustao(False);
+  PerfilAbsorcaoExaustao(0);
+
 var
+  aeCalcula, aeAlertar, aeFluxoValido, aeEncontrouTeste, aeToqueAnterior : Boolean;
+  aeSessao, aeData, aeMinuto, aeFaixa, aeIndice, aeDiaHistorico, aeInicio, aeFim,
+    aeAMinuto, aeDiasValidos, aeTotal, aePasso, aeOrdena, aeDestino, aeAnterior,
+    aeLado, aeDirecao, aeDirecaoZona, aeTipo, aeFamilia, aeEscolha,
+    aeQuadro, aeBase, aeZona, aeLag, aeIdade, aePublicados, aeEvento,
+    aeATRContagem, aePercentilABS, aePrazoReacao : Integer;
+  aeCompraAtual, aeVendaAtual, aeCompra, aeVenda, aeDelta, aeATR, aeTR, aeVolumeLado, aeVolumeAnterior,
+    aeExtremo, aeExtremoAnterior, aeZonaLo, aeZonaHi, aeValorOrdenar,
+    aeDeltaMinimoABS, aeEficienciaMaximaABS, aeFracaoMaximaEXH, aeReacaoMinimaATR : Float;
+  aeRotulo, aeRegiao : String;
+  // 11 pregões de 1440 minutos. O slot de hoje fica fora da referência.
+  aeSessoes : array[0..15839] of Integer;
+  aeCompras, aeVendas : array[0..15839] of Float;
+  aeReferencia : array[0..299] of Float;
+  aeCacheSessao, aeCacheAmostras, aeCacheDias : array[0..95] of Integer;
+  aeCachePercentil, aeCacheMediana : array[0..95] of Float;
+  aePendenteTipo, aePendenteBarra, aePendenteHora, aePendenteFamilia,
+    aePendenteAtivacao : array[1..2] of Integer;
+  aePendenteLo, aePendenteHi, aePendenteClose, aePendenteATR,
+    aePendenteZonaLo, aePendenteZonaHi : array[1..2] of Float;
+  aeEventoData, aeEventoCandidato, aeEventoConfirmacao, aeEventoTipo,
+    aeEventoAtivacao, aeEventoFamilia, aeEventoLado : array[0..99] of Integer;
+  aeEventoZonaLo, aeEventoZonaHi : array[0..99] of Float;
+  aeAtivacaoBBLegacy : array[1..TotalEspacosBreaker] of Integer;
   periodo, perna, vies : Integer;
   nivelTopo, nivelFundo : Float;
   temTopo, temFundo, topoRompido, fundoRompido : Boolean;
@@ -765,6 +793,38 @@ begin
   // Gravar data e hora em series antes de consultar candles anteriores.
   dataCandle := Date;
   horaCandle := Time;
+  aeCalcula := False;
+  if HabilitarAbsorcaoExaustao then
+    aeCalcula := (GraphicInterval() = itMinute) and ((GraphicOffset() = 1) or (GraphicOffset() = 5));
+  if aeCalcula then
+  begin
+    // O perfil Balanceado também cobre valores inválidos.
+    aePercentilABS := 85;
+    aeDeltaMinimoABS := 0.30;
+    aeEficienciaMaximaABS := 0.60;
+    aeFracaoMaximaEXH := 0.80;
+    aePrazoReacao := 5;
+    aeReacaoMinimaATR := 0.35;
+    if PerfilAbsorcaoExaustao = 0 then
+    begin
+      aePercentilABS := 90;
+      aeDeltaMinimoABS := 0.35;
+      aeEficienciaMaximaABS := 0.50;
+      aeFracaoMaximaEXH := 0.70;
+      aePrazoReacao := 3;
+    end
+    else if PerfilAbsorcaoExaustao = 2 then
+    begin
+      aePercentilABS := 80;
+      aeDeltaMinimoABS := 0.25;
+      aeEficienciaMaximaABS := 0.75;
+      aeFracaoMaximaEXH := 0.90;
+      aePrazoReacao := 7;
+      aeReacaoMinimaATR := 0.25;
+    end;
+    aeCompraAtual := AgressionVolBuy;
+    aeVendaAtual := AgressionVolSell;
+  end;
 
   calculaBlocosSwing := ((ModoFaixaOB = 0) and MostrarBlocosSwing)
     or (ModoFaixaOB = 1) or (ModoFaixaOB = 2);
@@ -811,7 +871,7 @@ begin
   bbUsaFVG13 := unicornCalcula or (bbUsaFiltros13 and integracaoValida and (FiltroFVG_BB > 0));
   calculaPD := ((ModoFaixaOB = 0) and MostrarZonasPD) or DebugSMC;
   calculaOBInterno := calculaBlocosInternos or DebugSMC or (bbUsaLux and (EscalaBB <> 1));
-  calculaOBSwing := calculaBlocosSwing or DebugSMC or (bbUsaLux and (EscalaBB <> 0));
+  calculaOBSwing := calculaBlocosSwing or DebugSMC or aeCalcula or (bbUsaLux and (EscalaBB <> 0));
   flipConfigValida := (EscalaFlip >= 0) and (EscalaFlip <= 2)
     and (ReacaoMinFlipATR >= 0) and (MaxBarrasFlip >= 0);
   idmConfigValida := (ModoIDM >= 0) and (ModoIDM <= 3) and (MinPullbackIDMATR >= 0) and (MinReacaoIDMATR >= 0)
@@ -884,7 +944,7 @@ begin
     lqSessaoDuracao := Mod(lqSessaoFimMin - lqSessaoInicioMin + 1440, 1440);
     lqSessaoValida := Mod(lqSessaoDuracao, IntervaloSessaoLQ) = 0;
   end;
-  smcCalcula := DebugSMC or flipCalcula or idmCalcula or lqCalcula or bbCalcula or AlertasFVG;
+  smcCalcula := DebugSMC or flipCalcula or idmCalcula or lqCalcula or bbCalcula or AlertasFVG or aeCalcula;
 
   smcColeta := False;
   if smcCalcula then
@@ -894,6 +954,18 @@ begin
     if CurrentBar = 0 then
     begin
       smcUltimaPublicacao := -1;
+      if aeCalcula then
+      begin
+        aeData := 0;
+        aeSessao := 0;
+        aeATR := 0;
+        aeATRContagem := 0;
+        aePublicados := 0;
+        for aeIndice := 0 to 15839 do
+          aeSessoes[aeIndice] := 0;
+        for aeIndice := 0 to 95 do
+          aeCacheSessao[aeIndice] := 0;
+      end;
       if bbCalcula then
       begin
         bbIdTotal := 0;
@@ -2333,6 +2405,8 @@ begin
               superioresBreaker[saidaBreaker] := superBreaker;
               datasBreaker[saidaBreaker] := diaBreaker;
               horasBreaker[saidaBreaker] := horaBreaker;
+              if aeCalcula then
+                aeAtivacaoBBLegacy[saidaBreaker] := CurrentBar;
             end;
           end;
       end;
@@ -2354,6 +2428,8 @@ begin
           superioresBreaker[saidaBreaker] := superBreaker;
           datasBreaker[saidaBreaker] := datasBreaker[entradaBreaker];
           horasBreaker[saidaBreaker] := horasBreaker[entradaBreaker];
+          if aeCalcula then
+            aeAtivacaoBBLegacy[saidaBreaker] := aeAtivacaoBBLegacy[entradaBreaker];
         end;
       end;
     quantidadesBreaker[quadroBreaker] := totalBreaker;
@@ -2402,7 +2478,7 @@ begin
         unicornConfirmacao[integracaoSlot] := -1;
   end;
   integracaoAlertar := False;
-  if (AlertasSMC or AlertasFVG) and LastBarOnChart then
+  if (AlertasSMC or AlertasFVG or (aeCalcula and AlertasAbsorcaoExaustao)) and LastBarOnChart then
   begin
     if alertaPrimeiraBarra < 0 then
       alertaPrimeiraBarra := CurrentBar;
@@ -2427,6 +2503,289 @@ begin
       smcTick := MinPriceIncrement;
       smcBarraValida := smcConfigValida and (smcTick > 0) and (High[1] >= Low[1])
         and (High[1] >= Max(Open[1], Close[1])) and (Low[1] <= Min(Open[1], Close[1]));
+      if aeCalcula then
+      begin
+        if smcDataConfirmada <> aeData then
+        begin
+          aeData := smcDataConfirmada;
+          aeSessao := aeSessao + 1;
+          aePendenteTipo[1] := 0;
+          aePendenteTipo[2] := 0;
+        end;
+
+        aeCompra := aeCompraAtual[1];
+        aeVenda := aeVendaAtual[1];
+        aeFluxoValido := smcBarraValida and (aeCompra >= 0) and (aeVenda >= 0)
+          and (aeCompra + aeVenda > 0);
+        aeDelta := 0;
+        if aeFluxoValido then
+          aeDelta := (aeCompra - aeVenda) / (aeCompra + aeVenda);
+
+        // O lado representa a agressão original; o marcador tem o lado da reação.
+        for aeLado := 1 to 2 do
+          if aePendenteTipo[aeLado] > 0 then
+          begin
+            aeDirecao := 3 - 2 * aeLado;
+            aeExtremo := Max(aePendenteHi[aeLado] * aeDirecao, aePendenteLo[aeLado] * aeDirecao);
+            aeExtremoAnterior := Min(aePendenteHi[aeLado] * aeDirecao, aePendenteLo[aeLado] * aeDirecao);
+            aeIdade := smcBarra - aePendenteBarra[aeLado];
+            if (aeIdade > aePrazoReacao) or (smcBarraValida and (Close[1] * aeDirecao > aeExtremo)) then
+              aePendenteTipo[aeLado] := 0
+            else if smcBarraValida and (Close[1] * aeDirecao < aeExtremoAnterior)
+              and ((aePendenteClose[aeLado] - Close[1]) * aeDirecao >= aeReacaoMinimaATR * aePendenteATR[aeLado]) then
+            begin
+              aeEvento := Mod(aePublicados, 100);
+              aePublicados := aePublicados + 1;
+              aeEventoData[aeEvento] := aeData;
+              aeEventoCandidato[aeEvento] := aePendenteHora[aeLado];
+              aeEventoConfirmacao[aeEvento] := smcHoraConfirmada;
+              aeEventoTipo[aeEvento] := aePendenteTipo[aeLado];
+              aeEventoAtivacao[aeEvento] := aePendenteAtivacao[aeLado];
+              aeEventoFamilia[aeEvento] := aePendenteFamilia[aeLado];
+              aeEventoLado[aeEvento] := -aeDirecao;
+              aeEventoZonaLo[aeEvento] := aePendenteZonaLo[aeLado];
+              aeEventoZonaHi[aeEvento] := aePendenteZonaHi[aeLado];
+              aeRotulo := "ABS";
+              if aePendenteTipo[aeLado] = 2 then
+                aeRotulo := "EXH";
+              aeRegiao := "OB";
+              if aePendenteFamilia[aeLado] = 2 then
+                aeRegiao := "Breaker"
+              else if aePendenteFamilia[aeLado] = 3 then
+              begin
+                aeRegiao := "BSL";
+                if aeDirecao = -1 then
+                  aeRegiao := "SSL";
+              end;
+              aeAlertar := AlertasAbsorcaoExaustao and LastBarOnChart and (CurrentBar > alertaPrimeiraBarra);
+              if aeDirecao = 1 then
+              begin
+                PlotText(aeRotulo + " venda " + aeRegiao, clRed, 3, 8, High[1] + 2 * smcTick);
+                if aeAlertar then
+                  Alert(clRed);
+              end
+              else
+              begin
+                PlotText(aeRotulo + " compra " + aeRegiao, clGreen, 3, 8, Low[1] - 2 * smcTick);
+                if aeAlertar then
+                  Alert(clGreen);
+              end;
+              aePendenteTipo[aeLado] := 0;
+            end
+            else if aeIdade = aePrazoReacao then
+              aePendenteTipo[aeLado] := 0;
+          end;
+
+        if aeFluxoValido then
+        begin
+          aeMinuto := Round((smcHoraConfirmada - Mod(smcHoraConfirmada, 100)) / 100) * 60
+            + Mod(smcHoraConfirmada, 100);
+          aeIndice := Mod(aeSessao, 11) * 1440 + aeMinuto;
+          aeSessoes[aeIndice] := aeSessao;
+          aeCompras[aeIndice] := aeCompra;
+          aeVendas[aeIndice] := aeVenda;
+        end;
+
+        if aeFluxoValido and (aeDelta <> 0) and (aeATRContagem = 14) and (aeATR > 0) then
+        begin
+          aeLado := 1;
+          aeDirecao := 1;
+          aeVolumeLado := aeCompra;
+          if aeDelta < 0 then
+          begin
+            aeLado := 2;
+            aeDirecao := -1;
+            aeVolumeLado := aeVenda;
+          end;
+          aeExtremo := Max(High[1] * aeDirecao, Low[1] * aeDirecao);
+          aeFamilia := 0;
+          aeEscolha := -1;
+
+          // Liquidez e Breakers estruturais ainda estão no estado anterior à barra.
+          if lqPublico then
+          begin
+            aeBase := (aeLado - 1) * LQCapacidadeNiveis;
+            for aeZona := aeBase to aeBase + lqTotalNiveis[aeLado] - 1 do
+              if (lqEstado[aeZona] = LQAtivo) and (lqAtivacao[aeZona] < smcBarra)
+                and (lqAtivacao[aeZona] > aeEscolha)
+                and (Round(aeExtremo / smcTick) - lqTicks[aeZona] * aeDirecao >= 1)
+                and (Round(Close[1] / smcTick) * aeDirecao <= lqTicks[aeZona] * aeDirecao) then
+              begin
+                aeFamilia := 3;
+                aeEscolha := lqAtivacao[aeZona];
+                aeZonaLo := lqTicks[aeZona] * smcTick;
+                aeZonaHi := aeZonaLo;
+              end;
+          end;
+          if (aeFamilia < 3) and bbVidaCalcula then
+          begin
+            // Grupos de swing: 3 comprador, 4 vendedor.
+            aeDirecaoZona := 3 - aeLado;
+            aeBase := (aeDirecaoZona + 1) * BBCapacidade;
+            for aeZona := aeBase to aeBase + bbZonaUsados[aeDirecaoZona + 2] - 1 do
+              if (bbZonaFim[aeZona] < 0) and (bbZonaAtivacao[aeZona] < smcBarra)
+                and (bbZonaAtivacao[aeZona] > aeEscolha)
+                and (High[1] >= bbZonaLo[aeZona]) and (Low[1] <= bbZonaHi[aeZona])
+                and (Close[1] * aeDirecao <= Max(bbZonaLo[aeZona] * aeDirecao, bbZonaHi[aeZona] * aeDirecao)) then
+              begin
+                aeFamilia := 2;
+                aeEscolha := bbZonaAtivacao[aeZona];
+                aeZonaLo := bbZonaLo[aeZona];
+                aeZonaHi := bbZonaHi[aeZona];
+              end;
+          end;
+          aeQuadro := Mod(CurrentBar + 1, 3);
+          if (aeFamilia < 3) and calculaBreaker and (ladoOrigemBreaker = aeDirecao)
+            and (carimbosBreaker[aeQuadro] = smcBarra) then
+          begin
+            aeBase := aeQuadro * CapacidadeBreaker;
+            for aeZona := aeBase + 1 to aeBase + quantidadesBreaker[aeQuadro] do
+              if (aeAtivacaoBBLegacy[aeZona] < smcBarra) and (aeAtivacaoBBLegacy[aeZona] > aeEscolha)
+                and (High[1] >= inferioresBreaker[aeZona]) and (Low[1] <= superioresBreaker[aeZona])
+                and (Close[1] * aeDirecao <= Max(inferioresBreaker[aeZona] * aeDirecao, superioresBreaker[aeZona] * aeDirecao)) then
+              begin
+                aeFamilia := 2;
+                aeEscolha := aeAtivacaoBBLegacy[aeZona];
+                aeZonaLo := inferioresBreaker[aeZona];
+                aeZonaHi := superioresBreaker[aeZona];
+              end;
+          end;
+          // O quadro t-1 preserva os OBs que a própria barra t mitigou.
+          if (aeFamilia = 0) and (carimbosBlocos[aeQuadro] = smcBarra) and (smcBarra > 0) then
+          begin
+            aeBase := (aeQuadro * 2 + 1) * CapacidadeBlocos;
+            for aeZona := aeBase + 1 to aeBase + quantidadesBlocos[aeQuadro * 2 + 1] do
+              if (direcoes[aeZona] = -aeDirecao) and (criacoesBlocos[aeZona] < smcBarra)
+                and (criacoesBlocos[aeZona] > aeEscolha)
+                and (High[1] >= inferioresBlocos[aeZona]) and (Low[1] <= superioresBlocos[aeZona])
+                and (Close[1] * aeDirecao <= Max(inferioresBlocos[aeZona] * aeDirecao, superioresBlocos[aeZona] * aeDirecao)) then
+              begin
+                aeFamilia := 1;
+                aeEscolha := criacoesBlocos[aeZona];
+                aeZonaLo := inferioresBlocos[aeZona];
+                aeZonaHi := superioresBlocos[aeZona];
+              end;
+          end;
+
+          if (aeFamilia > 0) and (aePendenteTipo[aeLado] = 0) then
+          begin
+            aeInicio := aeMinuto - Mod(aeMinuto, 30);
+            aeFaixa := Round(aeInicio / 30) + (aeLado - 1) * 48;
+            if aeCacheSessao[aeFaixa] <> aeSessao then
+            begin
+              aeTotal := 0;
+              aeDiasValidos := 0;
+              aeFim := Max(1, aeSessao - 10);
+              for aeDiaHistorico := aeFim to aeSessao - 1 do
+              begin
+                aeAnterior := aeTotal;
+                aeBase := Mod(aeDiaHistorico, 11) * 1440;
+                for aeAMinuto := aeInicio to aeInicio + 29 do
+                begin
+                  aeIndice := aeBase + aeAMinuto;
+                  if aeSessoes[aeIndice] = aeDiaHistorico then
+                  begin
+                    aeReferencia[aeTotal] := aeCompras[aeIndice];
+                    if aeLado = 2 then
+                      aeReferencia[aeTotal] := aeVendas[aeIndice];
+                    aeTotal := aeTotal + 1;
+                  end;
+                end;
+                if aeTotal > aeAnterior then
+                  aeDiasValidos := aeDiasValidos + 1;
+              end;
+              aeCacheSessao[aeFaixa] := aeSessao;
+              aeCacheAmostras[aeFaixa] := aeTotal;
+              aeCacheDias[aeFaixa] := aeDiasValidos;
+              if (aeTotal >= 30) and (aeDiasValidos >= 5) then
+              begin
+                // Shell sort, uma vez por lado/faixa/pregão.
+                aePasso := Floor(aeTotal / 2);
+                while aePasso >= 1 do
+                begin
+                  for aeOrdena := aePasso to aeTotal - 1 do
+                  begin
+                    aeValorOrdenar := aeReferencia[aeOrdena];
+                    aeDestino := aeOrdena;
+                    aeAnterior := aeDestino - aePasso;
+                    while (aeAnterior >= 0) and (aeReferencia[Round(Max(0, aeAnterior))] > aeValorOrdenar) do
+                    begin
+                      aeReferencia[aeDestino] := aeReferencia[aeAnterior];
+                      aeDestino := aeAnterior;
+                      aeAnterior := aeDestino - aePasso;
+                    end;
+                    aeReferencia[aeDestino] := aeValorOrdenar;
+                  end;
+                  aePasso := Floor(aePasso / 2);
+                end;
+                aeCacheMediana[aeFaixa] := (aeReferencia[Floor((aeTotal - 1) / 2)]
+                  + aeReferencia[Floor(aeTotal / 2)]) / 2;
+                aeCachePercentil[aeFaixa] := aeReferencia[Ceiling(aeTotal * aePercentilABS / 100) - 1];
+              end;
+            end;
+            if (aeCacheAmostras[aeFaixa] >= 30) and (aeCacheDias[aeFaixa] >= 5) then
+            begin
+              aeTipo := 0;
+              if (aeVolumeLado >= aeCachePercentil[aeFaixa]) and (Abs(aeDelta) >= aeDeltaMinimoABS)
+                and ((Abs(Close[1] - Open[1]) / aeATR) / (Abs(aeDelta) + 0.05) <= aeEficienciaMaximaABS) then
+                aeTipo := 1
+              else if aeVolumeLado <= aeCacheMediana[aeFaixa] then
+              begin
+                aeEncontrouTeste := False;
+                aeFim := Min(6, CurrentBar);
+                for aeLag := 2 to aeFim do
+                  if not aeEncontrouTeste and (dataCandle[aeLag] = aeData)
+                    and (CurrentBar - aeLag > aeEscolha) and aeFluxoValido[aeLag - 1]
+                    and (aeDelta[aeLag - 1] * aeDirecao > 0) then
+                  begin
+                    aeExtremoAnterior := Max(High[aeLag] * aeDirecao, Low[aeLag] * aeDirecao);
+                    aeToqueAnterior := (High[aeLag] >= aeZonaLo) and (Low[aeLag] <= aeZonaHi)
+                      and (Close[aeLag] * aeDirecao <= Max(aeZonaLo * aeDirecao, aeZonaHi * aeDirecao));
+                    if aeToqueAnterior then
+                    begin
+                      aeEncontrouTeste := True;
+                      aeVolumeAnterior := aeCompra[aeLag - 1];
+                      if aeLado = 2 then
+                        aeVolumeAnterior := aeVenda[aeLag - 1];
+                      if (Round(aeExtremo / smcTick) - Round(aeExtremoAnterior / smcTick) >= 1)
+                        and (aeVolumeLado <= aeFracaoMaximaEXH * aeVolumeAnterior) then
+                        aeTipo := 2;
+                    end;
+                  end;
+              end;
+              if aeTipo > 0 then
+              begin
+                aePendenteTipo[aeLado] := aeTipo;
+                aePendenteBarra[aeLado] := smcBarra;
+                aePendenteHora[aeLado] := smcHoraConfirmada;
+                aePendenteFamilia[aeLado] := aeFamilia;
+                aePendenteAtivacao[aeLado] := aeEscolha;
+                aePendenteZonaLo[aeLado] := aeZonaLo;
+                aePendenteZonaHi[aeLado] := aeZonaHi;
+                aePendenteLo[aeLado] := Low[1];
+                aePendenteHi[aeLado] := High[1];
+                aePendenteClose[aeLado] := Close[1];
+                aePendenteATR[aeLado] := aeATR;
+              end;
+            end;
+          end;
+        end;
+
+        // Atualizar o ATR só depois de classificar a barra com o estado anterior.
+        if smcBarraValida then
+        begin
+          aeTR := High[1] - Low[1];
+          if smcBarra > 0 then
+            aeTR := Max(aeTR, Max(Abs(High[1] - Close[2]), Abs(Low[1] - Close[2])));
+          if aeATRContagem < 14 then
+          begin
+            aeATRContagem := aeATRContagem + 1;
+            aeATR := aeATR + aeTR / 14;
+          end
+          else
+            aeATR := (13 * aeATR + aeTR) / 14;
+        end;
+      end;
       if AlertasFVG and LastBarOnChart and (CurrentBar > alertaPrimeiraBarra)
         and (CurrentBar >= 3) and smcBarraValida then
       begin
