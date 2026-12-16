@@ -26,6 +26,12 @@ Compare tipo, direção, horário e preço com a referência no TradingView. Reg
 - Com o filtro ativo, compara `High - Max(Close, Open)` com `Min(Close, Open - Low)`. O primeiro valor deve ser maior para alta e menor para baixa. A igualdade bloqueia os dois sentidos. Um cruzamento bloqueado pelo filtro não consome o pivô nem altera o viés.
 - O texto interno leva o prefixo de tipo `BOS` ou `CHoCH`, a palavra `interno` e a direção. Ele fica no candle do rompimento e no preço do nível interno. [Tarefa de validação da estrutura interna](tasks/03-estrutura-interna.md)
 
+## Alertas específicos
+
+- `AlertasCHoCHInterno`, `AlertasBOSInterno` e `AlertasUnicorn` começam em `False` e funcionam com `AlertasSMC=False`.
+- As opções internas seguem a classificação e o filtro da estrutura interna, inclusive com `MostrarEstruturaInterna=False`. O alerta de Unicorn segue a confirmação do padrão, inclusive com `MostrarUnicorn=False`. `AlertasSMC=True` continua incluindo Unicorn. Ativar as duas opções de Unicorn gera um único aviso por confirmação.
+- O aviso sai na primeira avaliação do candle seguinte ao sinal confirmado, em verde para alta e vermelho para baixa. A carga histórica, o primeiro candle visto na carga e o recálculo intrabar após o disparo ficam sem aviso. [Tarefa de validação](tasks/14-alertas-especificos.md)
+
 ## Order Blocks
 
 - `MostrarBlocosInternos` e `MostrarBlocosSwing` começam desligados. `QuantidadeBlocosInternos` e `QuantidadeBlocosSwing` têm padrão 5. No modo 0, os valores são limitados a 1–20 por grupo e cada faixa tem uma chamada de desenho própria. A quantidade real depende de quantos blocos ativos existem, somando alta e baixa. Os rompimentos internos são calculados quando os blocos internos estão ligados, mesmo com os rótulos internos ocultos.

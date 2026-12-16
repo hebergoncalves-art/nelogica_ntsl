@@ -45,4 +45,9 @@ Exibir no Profit Pro os rompimentos BOS e CHoCH da estrutura de swing da referê
 
 FVG em outro período e níveis de outros períodos ficam para entregas posteriores.
 
+## Alertas específicos
+
+- Permitir ativar separadamente os alertas de CHoCH interno, BOS interno e Unicorn, em ambos os sentidos e com os desenhos ocultos.
+- Avisar uma vez por sinal confirmado em tempo real, sem avisos na carga histórica.
+
 [Especificação](spec.md) · [LuxAlgo SMC](https://www.luxalgo.com/library/indicator/smart-money-concepts-smc/)

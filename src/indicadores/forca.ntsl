@@ -1,0 +1,196 @@
+input
+  Vale("VALE3", feedBovespa);
+  SetorFinanceiro("IFNC", feedBovespa);
+  Petrobras("PETR4", feedBovespa);
+  Juros("DI1FUT", feedBMF);
+  Dolar("WDOFUT", feedBMF);
+  Perfil(1); // 1 = indice. O perfil 2 (dolar) requer outra cesta.
+  PesoVale(1.0);
+  PesoFinanceiro(1.0);
+  PesoPetrobras(1.0);
+  PesoJuros(1.0);
+  PesoDolar(1.0);
+  SinalVale(1);
+  SinalFinanceiro(1);
+  SinalPetrobras(1);
+  SinalJuros(-1);
+  SinalDolar(-1);
+  HoraInicio(1005);
+  HoraFim(1650);
+  CorAlta(16777215);
+  CorBaixa(13447577);
+  SeriesConferidas(True);
+  Diagnostico(0); // 1 a 5 por ativo, 6 para a disponibilidade da cesta.
+
+var
+  precoVale, precoFinanceiro, precoPetrobras, precoJuros, precoDolar : Float;
+  atual, anterior, peso, retorno : Array[1..5] of Float;
+  sinal : Array[1..5] of Integer;
+  parValido : Array[1..5] of Boolean;
+  valorPlot : Array[1..4] of Float;
+  corPlot : Array[1..4] of Integer;
+  exibePlot : Array[1..4] of Boolean;
+  somaPesos, forcaBarra : Float;
+  graficoValido, parMesmoMinuto, cestaValida, pesosValidos, janelaValida : Boolean;
+  barraFechada, diagnosticoAtivo : Boolean;
+  indiceAtivo, linha, tipoPrimeiroPlot, codigoFaltas, codigoAtivo : Integer;
+
+begin
+  for linha := 1 to 4 do
+    exibePlot[linha] := False;
+  tipoPrimeiroPlot := 0;
+
+  graficoValido := (GraphicInterval() = itMinute) and (GraphicOffset() = 1);
+  if graficoValido then
+  begin
+    // O timestamp auxiliar nao esta disponivel nesta versao da NTSL.
+    // O diagnostico permite conferir os valores sincronizados pelo Profit.
+    precoVale := Vale.Close;
+    precoFinanceiro := SetorFinanceiro.Close;
+    precoPetrobras := Petrobras.Close;
+    precoJuros := Juros.Close;
+    precoDolar := Dolar.Close;
+
+    atual[1] := precoVale;
+    atual[2] := precoFinanceiro;
+    atual[3] := precoPetrobras;
+    atual[4] := precoJuros;
+    atual[5] := precoDolar;
+
+    parMesmoMinuto := False;
+    if CurrentBar > 0 then
+      parMesmoMinuto := (Date = Date[1]) and (Time = CalcTime(Time[1], 1));
+
+    if parMesmoMinuto then
+    begin
+      anterior[1] := precoVale[1];
+      anterior[2] := precoFinanceiro[1];
+      anterior[3] := precoPetrobras[1];
+      anterior[4] := precoJuros[1];
+      anterior[5] := precoDolar[1];
+    end
+    else
+      for indiceAtivo := 1 to 5 do
+        anterior[indiceAtivo] := 0;
+
+    peso[1] := PesoVale;
+    peso[2] := PesoFinanceiro;
+    peso[3] := PesoPetrobras;
+    peso[4] := PesoJuros;
+    peso[5] := PesoDolar;
+    sinal[1] := SinalVale;
+    sinal[2] := SinalFinanceiro;
+    sinal[3] := SinalPetrobras;
+    sinal[4] := SinalJuros;
+    sinal[5] := SinalDolar;
+
+    somaPesos := 0;
+    pesosValidos := True;
+    cestaValida := parMesmoMinuto;
+    for indiceAtivo := 1 to 5 do
+    begin
+      somaPesos := somaPesos + peso[indiceAtivo];
+      pesosValidos := pesosValidos and (peso[indiceAtivo] > 0) and (Abs(sinal[indiceAtivo]) = 1);
+
+      parValido[indiceAtivo] := (anterior[indiceAtivo] > 0) and (atual[indiceAtivo] > 0);
+      cestaValida := cestaValida and parValido[indiceAtivo];
+      retorno[indiceAtivo] := 0;
+      if parValido[indiceAtivo] then
+        retorno[indiceAtivo] := 100 * (atual[indiceAtivo] / anterior[indiceAtivo] - 1);
+    end;
+
+    janelaValida := (HoraInicio >= 0) and (HoraFim <= 2359) and (HoraInicio <= HoraFim) and
+                    (Mod(HoraInicio, 100) < 60) and (Mod(HoraFim, 100) < 60);
+    barraFechada := not LastBarOnChart;
+    diagnosticoAtivo := (Diagnostico >= 1) and (Diagnostico <= 5);
+
+    if diagnosticoAtivo then
+    begin
+      corPlot[1] := clSilver;
+      corPlot[2] := clAqua;
+      corPlot[3] := clYellow;
+      corPlot[4] := clBlue;
+      valorPlot[1] := anterior[Diagnostico];
+      valorPlot[2] := atual[Diagnostico];
+      valorPlot[3] := retorno[Diagnostico];
+      exibePlot[1] := valorPlot[1] > 0;
+      exibePlot[2] := valorPlot[2] > 0;
+      exibePlot[3] := parValido[Diagnostico];
+      if SeriesConferidas and (Perfil = 1) and pesosValidos and cestaValida and barraFechada then
+      begin
+        valorPlot[4] := (peso[Diagnostico] / somaPesos) * sinal[Diagnostico] * retorno[Diagnostico];
+        exibePlot[4] := True;
+      end;
+    end
+    else if Diagnostico = 6 then
+    begin
+      // -1 indica falta de minuto consecutivo no grafico. Com o eixo valido,
+      // somar os codigos 1, 2, 4, 8 e 16 dos slots sem par de fechamentos.
+      codigoFaltas := -1;
+      if parMesmoMinuto then
+      begin
+        codigoFaltas := 0;
+        codigoAtivo := 1;
+        for indiceAtivo := 1 to 5 do
+        begin
+          if not parValido[indiceAtivo] then
+            codigoFaltas := codigoFaltas + codigoAtivo;
+          codigoAtivo := codigoAtivo * 2;
+        end;
+      end;
+
+      HorizontalLine(0, clGray);
+      valorPlot[1] := codigoFaltas;
+      corPlot[1] := clYellow;
+      exibePlot[1] := barraFechada and janelaValida and (Time >= HoraInicio) and (Time <= HoraFim);
+    end
+    else if Diagnostico = 0 then
+    begin
+      HorizontalLine(0, clGray);
+      if SeriesConferidas and (Perfil = 1) and pesosValidos and cestaValida and barraFechada and
+         janelaValida and (Time >= HoraInicio) and (Time <= HoraFim) then
+      begin
+        forcaBarra := 0;
+        for indiceAtivo := 1 to 5 do
+          forcaBarra := forcaBarra + (peso[indiceAtivo] / somaPesos) * sinal[indiceAtivo] * retorno[indiceAtivo];
+
+        exibePlot[1] := True;
+        tipoPrimeiroPlot := 1;
+        // Remove apenas o residuo numerico de cancelamento entre contribuicoes.
+        if Abs(forcaBarra) < 0.0000000001 then
+        begin
+          forcaBarra := 0;
+          corPlot[1] := clSilver;
+          PlotText(".", clSilver, 3, 12, 0);
+        end
+        else if forcaBarra > 0 then
+          corPlot[1] := CorAlta
+        else
+          corPlot[1] := CorBaixa;
+        valorPlot[1] := forcaBarra;
+      end
+      else if LastBarOnChart then
+      begin
+        if Perfil <> 1 then
+          PlotText("Perfil indisponivel", clSilver, 3, 9, 0)
+        else if not SeriesConferidas then
+          PlotText("Conferir series no diagnostico", clSilver, 3, 9, 0)
+        else if not pesosValidos then
+          PlotText("Configurar pesos e sinais da cesta", clSilver, 3, 9, 0)
+        else if not janelaValida then
+          PlotText("Corrigir janela de exibicao", clSilver, 3, 9, 0);
+      end;
+    end;
+  end;
+
+  for linha := 1 to 4 do
+    if exibePlot[linha] then
+    begin
+      PlotN(linha, valorPlot[linha]);
+      SetPlotColor(linha, corPlot[linha]);
+      if linha = 1 then
+        SetPlotType(linha, tipoPrimeiroPlot);
+    end
+    else
+      NoPlot(linha);
+end;

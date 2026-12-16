@@ -1,0 +1,156 @@
+const
+  EstadoIndisponivel = 0;
+  EstadoValido = 1;
+  EstadoDivergente = 2;
+
+input
+  MostrarIntrabar(False);
+  MostrarRotulos(False);
+  DiagnosticoFonte(False);
+  CorDivergenciaCompradora(-1);
+  CorDivergenciaVendedora(-1);
+  CorSaldoComprador(-1);
+  CorSaldoVendedor(-1);
+  CorSaldoZero(-1);
+
+var
+  graficoTemporal, ultimaBarra : Boolean;
+  compra, venda, delta, altura, deltaConfirmado : Float;
+  estado, cor, estadoConfirmado : Integer;
+  rotulo, resumo : String;
+
+function CorConfigurada(Codigo : Integer; Vermelho : Integer; Verde : Integer; Azul : Integer) : Integer;
+begin
+  if Codigo < 0 then
+    Result := RGB(Vermelho, Verde, Azul)
+  else
+    Result := Codigo;
+end;
+
+function TextoSaldo(Valor : Float; Divergente : Boolean; Disponivel : Boolean) : String;
+var
+  descricao, sinal : String;
+begin
+  if not Disponivel then
+    Result := "Saldo indisponível"
+  else
+  begin
+    if Divergente and (Valor < 0) then
+      descricao := "Divergência compradora"
+    else if Divergente then
+      descricao := "Divergência vendedora"
+    else if Valor > 0 then
+      descricao := "Saldo comprador"
+    else if Valor < 0 then
+      descricao := "Saldo vendedor"
+    else
+      descricao := "Saldo zero";
+
+    sinal := "";
+    if Valor > 0 then
+      sinal := "+";
+    Result := sinal + FloatToString(Valor, 0) + " contratos | " + descricao;
+  end;
+end;
+
+begin
+  graficoTemporal := (GraphicInterval() = itMinute) or (GraphicInterval() = itSecond);
+  ultimaBarra := LastBarOnChart;
+  estado := EstadoIndisponivel;
+  delta := 0;
+  altura := 0;
+  cor := clSilver;
+
+  if graficoTemporal then
+  begin
+    compra := AgressionVolBuy;
+    venda := AgressionVolSell;
+
+    if (Open > 0) and (Close > 0) and (compra >= 0) and (venda >= 0)
+      and ((compra > 0) or (venda > 0)) then
+    begin
+      delta := compra - venda;
+      altura := Abs(delta);
+      estado := EstadoValido;
+      if (Close > Open) and (delta < 0) then
+      begin
+        estado := EstadoDivergente;
+        cor := CorConfigurada(CorDivergenciaCompradora, 49, 214, 92);
+      end
+      else if (Close < Open) and (delta > 0) then
+      begin
+        estado := EstadoDivergente;
+        cor := CorConfigurada(CorDivergenciaVendedora, 240, 82, 82);
+      end
+      else if delta > 0 then
+        cor := CorConfigurada(CorSaldoComprador, 208, 208, 208)
+      else if delta < 0 then
+        cor := CorConfigurada(CorSaldoVendedor, 167, 69, 204)
+      else
+        cor := CorConfigurada(CorSaldoZero, 146, 153, 164);
+    end;
+  end;
+
+  if (estado <> EstadoIndisponivel) and ((not ultimaBarra) or MostrarIntrabar) then
+  begin
+    Plot(altura);
+    SetPlotType(1, 1);
+    SetPlotColor(1, cor);
+  end
+  else
+    NoPlot(1);
+
+  if graficoTemporal and (not ultimaBarra) and (MostrarRotulos or DiagnosticoFonte) then
+  begin
+    rotulo := TextoSaldo(delta, estado = EstadoDivergente, estado <> EstadoIndisponivel);
+    if (estado <> EstadoIndisponivel) and (delta = 0) then
+      rotulo := "• " + rotulo;
+    if DiagnosticoFonte then
+      rotulo := rotulo + " | Compra " + FloatToString(compra, 4)
+        + " | Venda " + FloatToString(venda, 4);
+    PlotText(rotulo, cor, 3, 8, altura);
+  end
+  else if (estado <> EstadoIndisponivel) and (delta = 0) and ((not ultimaBarra) or MostrarIntrabar) then
+    PlotText("•", cor, 3, 10, 0);
+
+  // A execução no candle anterior confirma o saldo no índice original.
+  if (not ultimaBarra) and (estado <> EstadoIndisponivel) then
+  begin
+    estadoConfirmado := estado;
+    deltaConfirmado := delta;
+  end
+  else if CurrentBar() > 0 then
+  begin
+    estadoConfirmado := estadoConfirmado[1];
+    deltaConfirmado := deltaConfirmado[1];
+  end
+  else
+  begin
+    estadoConfirmado := EstadoIndisponivel;
+    deltaConfirmado := 0;
+  end;
+
+  if ultimaBarra then
+  begin
+    resumo := "Aguardando candle confirmado";
+    if estadoConfirmado <> EstadoIndisponivel then
+      resumo := "Último confirmado | " + TextoSaldo(deltaConfirmado, estadoConfirmado = EstadoDivergente, True);
+
+    if not graficoTemporal then
+      resumo := "Use um gráfico intradiário em minutos ou segundos"
+    else if MostrarIntrabar then
+    begin
+      if estado <> EstadoIndisponivel then
+        resumo := "Provisório | " + TextoSaldo(delta, estado = EstadoDivergente, True)
+      else
+        resumo := "Saldo indisponível | " + resumo;
+    end
+    else if CurrentBar() > 0 then
+    begin
+      if estado[1] = EstadoIndisponivel then
+        resumo := "Saldo indisponível | " + resumo;
+    end;
+
+    HorizontalLineCustom(0, RGB(146, 153, 164), 1, 0, resumo, 9, 0, 0, 0, 0);
+  end;
+end;
