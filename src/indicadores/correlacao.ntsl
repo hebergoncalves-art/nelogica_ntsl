@@ -1,0 +1,298 @@
+input
+  Vale("VALE3", feedBovespa);
+  SetorFinanceiro("IFNC", feedBovespa);
+  Petrobras("PETR4", feedBovespa);
+  Juros("DI1FUT", feedBMF);
+  Dolar("WDOFUT", feedBMF);
+  Observacional("ISPFUT", feedBMF);
+  TipoSomatorio(1); // 1 = grupos separados, 2 = acrescentar a cesta.
+  Considerar(2); // 1 = fechamento anterior, 2 = abertura da sessao.
+  MediaSimples(True);
+  InverterGrupo(True);
+  UsarMedias(True);
+  PeriodoCurto(45);
+  PeriodoLongo(100);
+  MostrarVale(False);
+  MostrarFinanceiro(False);
+  MostrarPetrobras(False);
+  MostrarJuros(False);
+  MostrarDolar(False);
+  MostrarObservacional(True);
+  MostrarAtivoGrafico(False);
+  MostrarGrupos(True);
+  MostrarCesta(True);
+  InicioVista(1000);
+  FimVista(1800);
+  InicioFuturos(900);
+  FimJuros(1800);
+  FimDolar(1830);
+  InicioObservacional(900);
+  FimObservacional(1800);
+  InicioGrafico(900);
+  FimGrafico(1825);
+  SeriesConferidas(True);
+  Diagnostico(0); // 1 a 6 na ordem dos seletores, 7 para o grafico.
+  ToleranciaFuturosMin(5); // Minutos apos o inicio para DI, dolar e observacional.
+
+var
+  aberturas, fechamentos, ultimaCotacao, referencia, retorno : Array[1..7] of Float;
+  inicioSessao, fimSessao : Array[1..7] of Integer;
+  temRetorno : Array[1..7] of Boolean;
+  valorPlot : Array[1..12] of Float;
+  exibePlot : Array[1..12] of Boolean;
+  corPlot : Array[1..12] of Integer;
+  ultimaVale, ultimaFinanceiro, ultimaPetrobras, ultimaJuros : Float;
+  ultimaDolar, ultimaObservacional, ultimaGrafico : Float;
+  refVale, refFinanceiro, refPetrobras, refJuros, refDolar, refObservacional, refGrafico : Float;
+  direto, inverso, cesta, seriePrincipal, mediaCurta, mediaLonga : Float;
+  horaBarra, horaAnterior, inicioTrecho, indiceAtivo, linha, barrasValidas : Integer;
+  trocaData, graficoValido, candleValido, modoValido, janelaValida, aberturaCoberta : Boolean;
+  diretoValido, inversoValido, cestaValida, principalValida, lacunaNoGrafico : Boolean;
+
+begin
+  for linha := 1 to 12 do
+    exibePlot[linha] := False;
+
+  graficoValido := (GraphicInterval() = itMinute) and (GraphicOffset() = 1);
+  modoValido := ((Considerar = 1) or (Considerar = 2)) and
+                ((TipoSomatorio = 1) or (TipoSomatorio = 2));
+  if graficoValido and modoValido then
+  begin
+    horaBarra := Time;
+    horaAnterior := -1;
+    inicioTrecho := horaBarra;
+    trocaData := True;
+    lacunaNoGrafico := False;
+    for indiceAtivo := 1 to 7 do
+    begin
+      referencia[indiceAtivo] := 0;
+      ultimaCotacao[indiceAtivo] := 0;
+    end;
+
+    if CurrentBar > 0 then
+    begin
+      trocaData := Date <> Date[1];
+      horaAnterior := Time[1];
+      if not trocaData then
+      begin
+        lacunaNoGrafico := horaBarra <> CalcTime(horaAnterior, 1);
+        if not lacunaNoGrafico then
+          inicioTrecho := inicioTrecho[1];
+      end;
+
+      // Restaurar do candle anterior tambem quando o Profit reavaliar esta barra.
+      referencia[1] := refVale[1];
+      referencia[2] := refFinanceiro[1];
+      referencia[3] := refPetrobras[1];
+      referencia[4] := refJuros[1];
+      referencia[5] := refDolar[1];
+      referencia[6] := refObservacional[1];
+      referencia[7] := refGrafico[1];
+      ultimaCotacao[1] := ultimaVale[1];
+      ultimaCotacao[2] := ultimaFinanceiro[1];
+      ultimaCotacao[3] := ultimaPetrobras[1];
+      ultimaCotacao[4] := ultimaJuros[1];
+      ultimaCotacao[5] := ultimaDolar[1];
+      ultimaCotacao[6] := ultimaObservacional[1];
+      ultimaCotacao[7] := ultimaGrafico[1];
+    end;
+
+    aberturas[1] := Vale.Open;
+    aberturas[2] := SetorFinanceiro.Open;
+    aberturas[3] := Petrobras.Open;
+    aberturas[4] := Juros.Open;
+    aberturas[5] := Dolar.Open;
+    aberturas[6] := Observacional.Open;
+    aberturas[7] := Open;
+    fechamentos[1] := Vale.Close;
+    fechamentos[2] := SetorFinanceiro.Close;
+    fechamentos[3] := Petrobras.Close;
+    fechamentos[4] := Juros.Close;
+    fechamentos[5] := Dolar.Close;
+    fechamentos[6] := Observacional.Close;
+    fechamentos[7] := Close;
+    for indiceAtivo := 1 to 3 do
+    begin
+      inicioSessao[indiceAtivo] := InicioVista;
+      fimSessao[indiceAtivo] := FimVista;
+    end;
+    inicioSessao[4] := InicioFuturos;
+    inicioSessao[5] := InicioFuturos;
+    inicioSessao[6] := InicioObservacional;
+    inicioSessao[7] := InicioGrafico;
+    fimSessao[4] := FimJuros;
+    fimSessao[5] := FimDolar;
+    fimSessao[6] := FimObservacional;
+    fimSessao[7] := FimGrafico;
+
+    for indiceAtivo := 1 to 7 do
+    begin
+      janelaValida := (inicioSessao[indiceAtivo] >= 0) and (fimSessao[indiceAtivo] <= 2359) and
+                      (inicioSessao[indiceAtivo] < fimSessao[indiceAtivo]) and
+                      (Mod(inicioSessao[indiceAtivo], 100) < 60) and (Mod(fimSessao[indiceAtivo], 100) < 60);
+      if trocaData then
+      begin
+        referencia[indiceAtivo] := 0;
+        if (Considerar = 1) and janelaValida and (horaAnterior >= fimSessao[indiceAtivo]) then
+          referencia[indiceAtivo] := ultimaCotacao[indiceAtivo];
+        ultimaCotacao[indiceAtivo] := 0;
+      end
+      else if lacunaNoGrafico and (horaAnterior < fimSessao[indiceAtivo]) and
+              (horaBarra > inicioSessao[indiceAtivo]) then
+        ultimaCotacao[indiceAtivo] := 0;
+
+      // Fechamento positivo detecta campo vazio. A verificacao de horario do
+      // candle auxiliar precisa ser feita no Profit antes de habilitar o uso.
+      candleValido := janelaValida and (horaBarra >= inicioSessao[indiceAtivo]) and
+                      (horaBarra <= fimSessao[indiceAtivo]) and (fechamentos[indiceAtivo] > 0);
+      if candleValido then
+      begin
+        ultimaCotacao[indiceAtivo] := fechamentos[indiceAtivo];
+        if (Considerar = 2) and (referencia[indiceAtivo] = 0) and (aberturas[indiceAtivo] > 0) then
+        begin
+          aberturaCoberta := inicioTrecho <= inicioSessao[indiceAtivo];
+          // A tolerancia aceita somente um candle observado perto da abertura.
+          // O primeiro preco disponivel no meio do pregao continua insuficiente.
+          if (not aberturaCoberta) and (indiceAtivo >= 4) and (indiceAtivo <= 6) and
+             (ToleranciaFuturosMin > 0) then
+            aberturaCoberta := (TimeToMinutes(horaBarra) - TimeToMinutes(inicioSessao[indiceAtivo]))
+                               <= ToleranciaFuturosMin;
+          if aberturaCoberta then
+            referencia[indiceAtivo] := aberturas[indiceAtivo];
+        end;
+      end;
+
+      temRetorno[indiceAtivo] := candleValido and (referencia[indiceAtivo] > 0);
+      retorno[indiceAtivo] := 0;
+      if temRetorno[indiceAtivo] then
+        retorno[indiceAtivo] := 100 * (fechamentos[indiceAtivo] / referencia[indiceAtivo] - 1);
+    end;
+
+    refVale := referencia[1];
+    refFinanceiro := referencia[2];
+    refPetrobras := referencia[3];
+    refJuros := referencia[4];
+    refDolar := referencia[5];
+    refObservacional := referencia[6];
+    refGrafico := referencia[7];
+    ultimaVale := ultimaCotacao[1];
+    ultimaFinanceiro := ultimaCotacao[2];
+    ultimaPetrobras := ultimaCotacao[3];
+    ultimaJuros := ultimaCotacao[4];
+    ultimaDolar := ultimaCotacao[5];
+    ultimaObservacional := ultimaCotacao[6];
+    ultimaGrafico := ultimaCotacao[7];
+
+    direto := retorno[1] + retorno[2] + retorno[3];
+    inverso := retorno[4] + retorno[5];
+    if InverterGrupo then
+      inverso := -inverso;
+    cesta := direto + inverso;
+    if MediaSimples then
+    begin
+      direto := direto / 3;
+      inverso := inverso / 2;
+      cesta := cesta / 5;
+    end;
+
+    diretoValido := temRetorno[1] and temRetorno[2] and temRetorno[3];
+    inversoValido := temRetorno[4] and temRetorno[5];
+    cestaValida := diretoValido and inversoValido;
+    seriePrincipal := direto;
+    principalValida := diretoValido;
+    if TipoSomatorio = 2 then
+    begin
+      seriePrincipal := cesta;
+      principalValida := cestaValida;
+    end;
+
+    barrasValidas := 0;
+    if principalValida then
+    begin
+      barrasValidas := 1;
+      if (CurrentBar > 0) and (not lacunaNoGrafico) then
+        barrasValidas := barrasValidas[1] + 1;
+    end;
+
+    if UsarMedias and (PeriodoCurto > 0) and (PeriodoLongo > 0) then
+    begin
+      mediaCurta := Media(PeriodoCurto, seriePrincipal);
+      mediaLonga := Media(PeriodoLongo, seriePrincipal);
+    end;
+
+    corPlot[1] := clGreen;
+    corPlot[2] := clBlue;
+    corPlot[3] := clYellow;
+    corPlot[4] := clFuchsia;
+    corPlot[5] := clPurple;
+    corPlot[6] := RGB(217, 120, 169);
+    corPlot[7] := clSilver;
+    corPlot[8] := clAqua;
+    corPlot[9] := RGB(170, 114, 218);
+    corPlot[10] := RGB(89, 146, 242);
+    corPlot[11] := clSilver;
+    corPlot[12] := clGray;
+
+    if (Diagnostico >= 1) and (Diagnostico <= 7) then
+    begin
+      valorPlot[1] := aberturas[Diagnostico];
+      valorPlot[2] := fechamentos[Diagnostico];
+      valorPlot[3] := referencia[Diagnostico];
+      valorPlot[4] := retorno[Diagnostico];
+      valorPlot[5] := 100 * (fechamentos[Diagnostico] - referencia[Diagnostico]);
+      exibePlot[1] := valorPlot[1] > 0;
+      exibePlot[2] := valorPlot[2] > 0;
+      exibePlot[3] := valorPlot[3] > 0;
+      exibePlot[4] := temRetorno[Diagnostico];
+      exibePlot[5] := (Diagnostico = 4) and exibePlot[4];
+    end
+    else if Diagnostico = 0 then
+    begin
+      HorizontalLine(0, clGray);
+      if SeriesConferidas and (not LastBarOnChart) then
+      begin
+        for indiceAtivo := 1 to 7 do
+          valorPlot[indiceAtivo] := retorno[indiceAtivo];
+        valorPlot[8] := direto;
+        valorPlot[9] := inverso;
+        valorPlot[10] := cesta;
+        exibePlot[1] := MostrarVale and temRetorno[1];
+        exibePlot[2] := MostrarFinanceiro and temRetorno[2];
+        exibePlot[3] := MostrarPetrobras and temRetorno[3];
+        exibePlot[4] := MostrarJuros and temRetorno[4];
+        exibePlot[5] := MostrarDolar and temRetorno[5];
+        exibePlot[6] := MostrarObservacional and temRetorno[6];
+        exibePlot[7] := MostrarAtivoGrafico and temRetorno[7];
+        exibePlot[8] := MostrarGrupos and diretoValido;
+        exibePlot[9] := MostrarGrupos and inversoValido;
+        exibePlot[10] := MostrarCesta and (TipoSomatorio = 2) and cestaValida;
+        if UsarMedias and (PeriodoCurto > 0) and (PeriodoLongo > 0) then
+        begin
+          valorPlot[11] := mediaCurta;
+          valorPlot[12] := mediaLonga;
+          exibePlot[11] := barrasValidas >= PeriodoCurto;
+          exibePlot[12] := barrasValidas >= PeriodoLongo;
+        end;
+      end
+      else if LastBarOnChart and (not SeriesConferidas) then
+        PlotText("Conferir series no diagnostico", clSilver, 3, 9, 0);
+    end;
+  end;
+
+  for linha := 1 to 12 do
+    if exibePlot[linha] then
+    begin
+      PlotN(linha, valorPlot[linha]);
+      SetPlotColor(linha, corPlot[linha]);
+      if (linha = 10) or (((linha = 8) or (linha = 9)) and (TipoSomatorio = 1)) then
+        SetPlotWidth(linha, 3)
+      else if (linha >= 6) and (linha <= 9) then
+        SetPlotWidth(linha, 2)
+      else
+        SetPlotWidth(linha, 1);
+      if linha >= 11 then
+        SetPlotStyle(linha, 2);
+    end
+    else
+      NoPlot(linha);
+end;

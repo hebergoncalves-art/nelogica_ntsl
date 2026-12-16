@@ -1,0 +1,221 @@
+const
+  Diario = 1;
+  Semanal = 2;
+  Mensal = 3;
+  Grade = 1;
+  Unico = 2;
+  MaxPares = 10;
+  PlotsPorConjunto = 21;
+
+input
+  Periodo(3);
+  Modo(1);
+  PassoPct(1.0);
+  Quantidade(10);
+  Pct(1.0);
+  ExibirZero(True);
+  CorZero(clFuchsia);
+  AlinharAoTick(False);
+  Diagnostico(False);
+
+var
+  ciclo, cicloNaAvaliacaoAnterior, ultimoDiaMesAnterior : Integer;
+  conjunto, inicioAtivo, inicioInativo, pares, nivel, banda : Integer;
+  dataObservada, dataOrigem, indicePlot, corBandas, estado, estadoRegistrado : Integer;
+  precoObservado, base, candidato, tick, passo, desvioPct, teorico, plotado : Float;
+  inicioCiclo, configuracaoValida, registrar, nivelVisivel : Boolean;
+  sigla, motivo, origem, desvioTexto : String;
+
+begin
+  pares := Quantidade;
+  passo := PassoPct;
+  if Modo = Unico then
+  begin
+    pares := 1;
+    passo := Pct;
+  end;
+
+  tick := 0;
+  if AlinharAoTick then
+    tick := MinPriceIncrement;
+
+  configuracaoValida := False;
+  motivo := "";
+  if GraphicInterval() <> itMinute then
+    motivo := "Use um grafico em minutos"
+  else if (Periodo < Diario) or (Periodo > Mensal) then
+    motivo := "Periodo invalido: 1 diario, 2 semanal, 3 mensal"
+  else if (Modo <> Grade) and (Modo <> Unico) then
+    motivo := "Modo invalido: 1 grade, 2 unico"
+  else if (Modo = Grade) and ((Quantidade < 1) or (Quantidade > MaxPares)) then
+    motivo := "Quantidade invalida: use 1 a 10"
+  else if (Modo = Grade) and not ((PassoPct > 0) and (PassoPct * Quantidade < 100)) then
+    motivo := "PassoPct invalido: use passo positivo e total menor que 100%"
+  else if (Modo = Unico) and not ((Pct > 0) and (Pct < 100)) then
+    motivo := "Pct invalido: use um valor entre 0 e 100%"
+  else if AlinharAoTick and not ((tick > 0) and ((tick - tick) = 0)) then
+    motivo := "Incremento minimo do ativo indisponivel"
+  else
+    configuracaoValida := True;
+
+  // A chave usa a data da barra em avaliacao, inclusive no historico.
+  cicloNaAvaliacaoAnterior := ciclo[0];
+  ciclo := Date;
+  sigla := "D";
+  if Periodo = Semanal then
+  begin
+    ciclo := CalcDate(Date, -Mod(DayOfWeek(Date) + 6, 7));
+    sigla := "S";
+  end
+  else if Periodo = Mensal then
+  begin
+    ciclo := Date - DayOfMonth(Date) + 1;
+    sigla := "M";
+  end;
+
+  inicioCiclo := True;
+  conjunto := 0;
+  dataObservada := 0;
+  precoObservado := 0;
+  if CurrentBar > 0 then
+  begin
+    inicioCiclo := ciclo <> ciclo[1];
+    conjunto := conjunto[1];
+    if inicioCiclo then
+    begin
+      conjunto := 1 - conjunto;
+      dataObservada := Date[1];
+      precoObservado := Close[1];
+      if (Periodo = Semanal) and (ciclo[1] <> CalcDate(ciclo, -7)) then
+        dataObservada := 0;
+      if Periodo = Mensal then
+      begin
+        ultimoDiaMesAnterior := CalcDate(ciclo, -1);
+        if Date[1] < (ultimoDiaMesAnterior - DayOfMonth(ultimoDiaMesAnterior) + 1) then
+          dataObservada := 0;
+      end;
+    end
+    else
+    begin
+      dataObservada := dataObservada[1];
+      precoObservado := precoObservado[1];
+    end;
+  end;
+
+  // Conservar a captura no mesmo candle e herdar apenas dentro do ciclo.
+  if cicloNaAvaliacaoAnterior <> ciclo then
+  begin
+    base := 0;
+    dataOrigem := 0;
+  end;
+  if not inicioCiclo then
+  begin
+    if base[1] > 0 then
+    begin
+      base := base[1];
+      dataOrigem := dataOrigem[1];
+    end;
+  end;
+
+  estado := 1;
+  if configuracaoValida then
+  begin
+    if not (base > 0) then
+    begin
+      if Periodo = Diario then
+        candidato := CloseD(1)
+      else if Periodo = Semanal then
+        candidato := CloseW(1)
+      else
+        candidato := CloseM(1);
+
+      if (candidato > 0) and ((candidato - candidato) = 0) then
+      begin
+        base := candidato;
+        dataOrigem := 0;
+        if (dataObservada > 0) and (precoObservado = base) then
+          dataOrigem := dataObservada;
+      end;
+    end;
+
+    if base > 0 then
+      estado := 2
+    else
+      motivo := sigla + " - Fechamento anterior indisponivel";
+  end;
+
+  registrar := inicioCiclo;
+  if CurrentBar > 0 then
+    registrar := registrar or (estado <> estado[1]);
+  registrar := Diagnostico and registrar and (estadoRegistrado[0] <> estado);
+
+  if registrar then
+  begin
+    if estado = 2 then
+    begin
+      origem := "data de origem a conferir";
+      if dataOrigem > 0 then
+        origem := "data observada no grafico " + FloatToString(dataOrigem, 0);
+      ConsoleLog(GetAsset() + " " + sigla + " ciclo " + FloatToString(ciclo, 0)
+        + " base " + FloatToString(base, 8) + " | " + origem);
+    end
+    else
+      ConsoleLog(GetAsset() + " barra " + FloatToString(Date, 0) + " | " + motivo);
+    estadoRegistrado := estado;
+  end;
+
+  if (estado = 1) and LastBarOnChart then
+    PlotText(motivo, clSilver, 2, 9);
+
+  // Cada conjunto reserva um zero, dez superiores e dez inferiores.
+  inicioAtivo := 1 + conjunto * PlotsPorConjunto;
+  inicioInativo := 1 + (1 - conjunto) * PlotsPorConjunto;
+  corBandas := RGB(255, 165, 0);
+  for nivel := 0 to PlotsPorConjunto - 1 do
+  begin
+    NoPlot(inicioInativo + nivel);
+    indicePlot := inicioAtivo + nivel;
+    banda := nivel;
+    if nivel > MaxPares then
+      banda := nivel - MaxPares;
+    nivelVisivel := (estado = 2) and (((nivel = 0) and ExibirZero)
+      or ((nivel > 0) and (banda <= pares)));
+
+    if nivelVisivel then
+    begin
+      desvioPct := banda * passo;
+      if nivel > MaxPares then
+        desvioPct := -desvioPct;
+      teorico := base * (1 + desvioPct / 100);
+      plotado := teorico;
+      if AlinharAoTick then
+        // A tolerancia em unidades de tick preserva o empate em ponto flutuante.
+        plotado := Floor(teorico / tick + 0.500000001) * tick;
+
+      PlotN(indicePlot, plotado);
+      if nivel = 0 then
+      begin
+        SetPlotColor(indicePlot, CorZero);
+        SetPlotWidth(indicePlot, 2);
+        if LastBarOnChart then
+          PlotText(sigla + " 0%", CorZero, 3, 9, plotado);
+      end
+      else
+      begin
+        SetPlotColor(indicePlot, corBandas);
+        SetPlotWidth(indicePlot, 1);
+      end;
+
+      if registrar then
+      begin
+        desvioTexto := FloatToString(desvioPct, 8);
+        if desvioPct > 0 then
+          desvioTexto := "+" + desvioTexto;
+        ConsoleLog(sigla + " " + desvioTexto + "% | teorico " + FloatToString(teorico, 8)
+          + " | plotado " + FloatToString(plotado, 8));
+      end;
+    end
+    else
+      NoPlot(indicePlot);
+  end;
+end;

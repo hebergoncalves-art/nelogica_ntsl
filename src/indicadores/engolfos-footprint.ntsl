@@ -1,0 +1,414 @@
+input
+  CorDeltaVolumeCompra(-1);
+  CorDeltaVolumeVenda(-1);
+  CorDeltaSpreadCompra(-1);
+  CorDeltaSpreadVenda(-1);
+  CorTriploCompra(-1);
+  CorTriploVenda(-1);
+  PeriodoMediaDelta(20);
+  ConfirmacaoPosDivergencia(3);
+  CorDeltaPosDivergenciaCompra(-1);
+  CorDeltaPosDivergenciaVenda(-1);
+  CorDivergenciaDoisDeltasCompra(-1);
+  CorDivergenciaDoisDeltasVenda(-1);
+  CorSpreadPosDivergenciaCompra(-1);
+  CorSpreadPosDivergenciaVenda(-1);
+  BarrasPivoFluxo(2);
+  PrazoRetesteRompimento(5);
+  CorRetesteCompra(-1);
+  CorRetesteVenda(-1);
+  CorDivergenciaAcumuladoCompra(-1);
+  CorDivergenciaAcumuladoVenda(-1);
+
+var
+  compra, venda, delta, deltaAnterior : Float;
+  compraAnterior, vendaAnterior, quantidadeAnterior : Float;
+  compraAntepenultima, vendaAntepenultima, deltaAntepenultimo : Float;
+  aberturaAnterior, maximaAnterior, minimaAnterior, fechamentoAnterior : Float;
+  magnitudeCompra, magnitudeVenda, amostraCompra, amostraVenda : Float;
+  somaDeltaCompra, somaDeltaVenda, contagemCompra, contagemVenda : Float;
+  somaCompraReferencia, somaVendaReferencia, totalCompraReferencia, totalVendaReferencia : Float;
+  mediaDeltaCompra, mediaDeltaVenda : Float;
+  agressaoAtualValida, mediaPermiteEngolfo, deltaAtualAcimaMedia : Boolean;
+  ladoComprador, rompeFaixaAnterior, spreadAlinhado, volumeEngolfa : Boolean;
+  deltaEngolfa, confirmaPosDivergencia : Boolean;
+  dataAnterior, horaAnterior, cor, periodoCalculo : Integer;
+  dataAntepenultima, horaAntepenultima, ladoDivergenciaAtual, ladoDivergenciaAnterior : Integer;
+  maximaPivo, minimaPivo, maximaJanelaPivo, minimaJanelaPivo : Float;
+  maximaMargemEsquerda, minimaMargemEsquerda : Float;
+  saldoAcumulado, saldoNaOrigem, saldoUltimoTopo, saldoUltimoFundo : Float;
+  ultimoTopoFluxo, ultimoFundoFluxo, nivelReteste : Float;
+  barraConsecutiva, precosAtuaisValidos : Boolean;
+  barraAtual, larguraPivo, distanciaMargemEsquerda : Integer;
+  barrasPrecoValidas, barrasFluxoValidas, origemUltimoTopo, origemUltimoFundo : Integer;
+  topoUsadoNoRompimento, fundoUsadoNoRompimento, ladoRetesteAtivo, barraRompimento : Integer;
+  ladoSinalReteste, ladoSinalAcumulado : Integer;
+
+function AgressaoDisponivel(VolumeCompra : Float; VolumeVenda : Float) : Boolean;
+begin
+  Result := (VolumeCompra >= 0) and (VolumeVenda >= 0)
+    and ((VolumeCompra > 0) or (VolumeVenda > 0));
+end;
+
+function LadoDivergencia(PrecoAbertura : Float; PrecoFechamento : Float; SaldoDelta : Float) : Integer;
+begin
+  Result := 0;
+  if (PrecoAbertura > 0) and (PrecoFechamento > 0) then
+  begin
+    if (PrecoFechamento > PrecoAbertura) and (SaldoDelta < 0) then
+      Result := 1
+    else if (PrecoFechamento < PrecoAbertura) and (SaldoDelta > 0) then
+      Result := -1;
+  end;
+end;
+
+function PrecosValidos(PrecoAbertura : Float; PrecoMaxima : Float; PrecoMinima : Float; PrecoFechamento : Float) : Boolean;
+begin
+  Result := (PrecoMinima > 0) and (PrecoAbertura >= PrecoMinima) and (PrecoAbertura <= PrecoMaxima)
+    and (PrecoFechamento >= PrecoMinima) and (PrecoFechamento <= PrecoMaxima);
+end;
+
+function CorDoSinal(Codigo : Integer; SinalComprador : Boolean) : Integer;
+begin
+  if Codigo = -2 then
+    Result := -2
+  else if SinalComprador then
+    Result := RGB(49, 214, 92)
+  else
+    Result := RGB(240, 82, 82);
+end;
+
+begin
+  compra := AgressionVolBuy;
+  venda := AgressionVolSell;
+  compraAnterior := compra[1];
+  vendaAnterior := venda[1];
+  compraAntepenultima := compra[2];
+  vendaAntepenultima := venda[2];
+  quantidadeAnterior := Quantity[1];
+  aberturaAnterior := Open[1];
+  maximaAnterior := High[1];
+  minimaAnterior := Low[1];
+  fechamentoAnterior := Close[1];
+  dataAnterior := Date[1];
+  horaAnterior := Time[1];
+  dataAntepenultima := Date[2];
+  horaAntepenultima := Time[2];
+
+  agressaoAtualValida := AgressaoDisponivel(compra, venda);
+  delta := compra - venda;
+  deltaAnterior := compraAnterior - vendaAnterior;
+  deltaAntepenultimo := compraAntepenultima - vendaAntepenultima;
+  ladoComprador := delta > 0;
+  barraAtual := CurrentBar();
+
+  larguraPivo := BarrasPivoFluxo;
+  if larguraPivo < 1 then
+    larguraPivo := 1;
+  distanciaMargemEsquerda := larguraPivo + 1;
+  maximaJanelaPivo := Highest(High, larguraPivo);
+  minimaJanelaPivo := Lowest(Low, larguraPivo);
+  maximaMargemEsquerda := maximaJanelaPivo[distanciaMargemEsquerda];
+  minimaMargemEsquerda := minimaJanelaPivo[distanciaMargemEsquerda];
+  maximaPivo := High[larguraPivo];
+  minimaPivo := Low[larguraPivo];
+  saldoNaOrigem := saldoAcumulado[larguraPivo];
+
+  // Cada reavaliacao parte do estado confirmado na barra anterior.
+  barrasPrecoValidas := barrasPrecoValidas[1];
+  barrasFluxoValidas := barrasFluxoValidas[1];
+  saldoAcumulado := saldoAcumulado[1];
+  ultimoTopoFluxo := ultimoTopoFluxo[1];
+  ultimoFundoFluxo := ultimoFundoFluxo[1];
+  origemUltimoTopo := origemUltimoTopo[1];
+  origemUltimoFundo := origemUltimoFundo[1];
+  saldoUltimoTopo := saldoUltimoTopo[1];
+  saldoUltimoFundo := saldoUltimoFundo[1];
+  topoUsadoNoRompimento := topoUsadoNoRompimento[1];
+  fundoUsadoNoRompimento := fundoUsadoNoRompimento[1];
+  ladoRetesteAtivo := ladoRetesteAtivo[1];
+  nivelReteste := nivelReteste[1];
+  barraRompimento := barraRompimento[1];
+
+  magnitudeCompra := 0;
+  magnitudeVenda := 0;
+  amostraCompra := 0;
+  amostraVenda := 0;
+  if agressaoAtualValida then
+  begin
+    if delta > 0 then
+    begin
+      magnitudeCompra := delta;
+      amostraCompra := 1;
+    end
+    else if delta < 0 then
+    begin
+      magnitudeVenda := Abs(delta);
+      amostraVenda := 1;
+    end;
+  end;
+
+  periodoCalculo := PeriodoMediaDelta;
+  if periodoCalculo < 6 then
+    periodoCalculo := 1;
+
+  somaDeltaCompra := Summation(magnitudeCompra, periodoCalculo);
+  somaDeltaVenda := Summation(magnitudeVenda, periodoCalculo);
+  contagemCompra := Summation(amostraCompra, periodoCalculo);
+  contagemVenda := Summation(amostraVenda, periodoCalculo);
+
+  // A janela termina dois candles antes do atual, deixando o par fora da referencia.
+  somaCompraReferencia := somaDeltaCompra[2];
+  somaVendaReferencia := somaDeltaVenda[2];
+  totalCompraReferencia := contagemCompra[2];
+  totalVendaReferencia := contagemVenda[2];
+
+  mediaPermiteEngolfo := PeriodoMediaDelta = 0;
+  deltaAtualAcimaMedia := False;
+  mediaDeltaCompra := 0;
+  mediaDeltaVenda := 0;
+  if (PeriodoMediaDelta >= 6) and (CurrentBar() > PeriodoMediaDelta) then
+  begin
+    if totalCompraReferencia >= 3 then
+      mediaDeltaCompra := somaCompraReferencia / totalCompraReferencia;
+    if totalVendaReferencia >= 3 then
+      mediaDeltaVenda := somaVendaReferencia / totalVendaReferencia;
+
+    if ladoComprador then
+    begin
+      deltaAtualAcimaMedia := (totalCompraReferencia >= 3) and (delta > mediaDeltaCompra);
+      mediaPermiteEngolfo := deltaAtualAcimaMedia and (totalVendaReferencia >= 3)
+        and (Abs(deltaAnterior) > mediaDeltaVenda);
+    end
+    else
+    begin
+      deltaAtualAcimaMedia := (totalVendaReferencia >= 3) and (Abs(delta) > mediaDeltaVenda);
+      mediaPermiteEngolfo := deltaAtualAcimaMedia and (totalCompraReferencia >= 3)
+        and (deltaAnterior > mediaDeltaCompra);
+    end;
+  end;
+
+  if GraphicInterval() = itMinute then
+  begin
+    // O Profit reavalia o candle no indice original quando a sucessora chega.
+    if not LastBarOnChart then
+    begin
+      barraConsecutiva := (barraAtual > 0) and (Date = dataAnterior) and (Time > horaAnterior)
+        and (Time = CalcTime(horaAnterior, GraphicOffset()));
+      precosAtuaisValidos := PrecosValidos(Open, High, Low, Close);
+      ladoSinalReteste := 0;
+      ladoSinalAcumulado := 0;
+
+      if not barraConsecutiva then
+      begin
+        barrasPrecoValidas := 0;
+        barrasFluxoValidas := 0;
+        saldoAcumulado := 0;
+      end;
+
+      if agressaoAtualValida then
+      begin
+        saldoAcumulado := saldoAcumulado + delta;
+        barrasFluxoValidas := barrasFluxoValidas + 1;
+      end
+      else
+      begin
+        saldoAcumulado := 0;
+        barrasFluxoValidas := 0;
+      end;
+
+      if precosAtuaisValidos then
+        barrasPrecoValidas := barrasPrecoValidas + 1
+      else
+        barrasPrecoValidas := 0;
+
+      if barrasPrecoValidas <= 1 then
+      begin
+        ultimoTopoFluxo := 0;
+        ultimoFundoFluxo := 0;
+        topoUsadoNoRompimento := -1;
+        fundoUsadoNoRompimento := -1;
+        ladoRetesteAtivo := 0;
+      end;
+
+      if (ladoRetesteAtivo <> 0) and ((barraAtual - barraRompimento) > PrazoRetesteRompimento) then
+        ladoRetesteAtivo := 0;
+
+      if ladoRetesteAtivo = 1 then
+      begin
+        if Close < nivelReteste then
+          ladoRetesteAtivo := 0
+        else if (Low <= nivelReteste) and (Close > nivelReteste) and agressaoAtualValida
+          and ((delta >= 0) or ((mediaDeltaVenda > 0) and (Abs(delta) < mediaDeltaVenda))) then
+        begin
+          ladoSinalReteste := 1;
+          ladoRetesteAtivo := 0;
+        end;
+      end
+      else if ladoRetesteAtivo = -1 then
+      begin
+        if Close > nivelReteste then
+          ladoRetesteAtivo := 0
+        else if (High >= nivelReteste) and (Close < nivelReteste) and agressaoAtualValida
+          and ((delta <= 0) or ((mediaDeltaCompra > 0) and (delta < mediaDeltaCompra))) then
+        begin
+          ladoSinalReteste := -1;
+          ladoRetesteAtivo := 0;
+        end;
+      end;
+
+      // Rompimentos usam apenas pivos que ja estavam confirmados.
+      if (PrazoRetesteRompimento > 0) and (barrasPrecoValidas > 1)
+        and agressaoAtualValida and deltaAtualAcimaMedia then
+      begin
+        if ladoComprador then
+        begin
+          if (ultimoTopoFluxo > 0) and (origemUltimoTopo <> topoUsadoNoRompimento)
+            and (fechamentoAnterior <= ultimoTopoFluxo) and (Close > ultimoTopoFluxo) then
+          begin
+            ladoRetesteAtivo := 1;
+            nivelReteste := ultimoTopoFluxo;
+            barraRompimento := barraAtual;
+            topoUsadoNoRompimento := origemUltimoTopo;
+          end;
+        end
+        else if (ultimoFundoFluxo > 0) and (origemUltimoFundo <> fundoUsadoNoRompimento)
+          and (fechamentoAnterior >= ultimoFundoFluxo) and (Close < ultimoFundoFluxo) then
+        begin
+          ladoRetesteAtivo := -1;
+          nivelReteste := ultimoFundoFluxo;
+          barraRompimento := barraAtual;
+          fundoUsadoNoRompimento := origemUltimoFundo;
+        end;
+      end;
+
+      if (BarrasPivoFluxo > 0) and (barrasPrecoValidas > (2 * larguraPivo)) then
+      begin
+        if (maximaPivo > maximaMargemEsquerda) and (maximaPivo > maximaJanelaPivo) then
+        begin
+          if (ultimoTopoFluxo > 0) and (barrasFluxoValidas > (barraAtual - origemUltimoTopo))
+            and (maximaPivo > ultimoTopoFluxo) and (saldoNaOrigem < saldoUltimoTopo) then
+            ladoSinalAcumulado := -1;
+          ultimoTopoFluxo := maximaPivo;
+          origemUltimoTopo := barraAtual - larguraPivo;
+          saldoUltimoTopo := saldoNaOrigem;
+        end;
+
+        if (minimaPivo < minimaMargemEsquerda) and (minimaPivo < minimaJanelaPivo) then
+        begin
+          if (ultimoFundoFluxo > 0) and (barrasFluxoValidas > (barraAtual - origemUltimoFundo))
+            and (minimaPivo < ultimoFundoFluxo) and (saldoNaOrigem > saldoUltimoFundo) then
+          begin
+            if ladoSinalAcumulado = 0 then
+              ladoSinalAcumulado := 1
+            else
+              ladoSinalAcumulado := 0;
+          end;
+          ultimoFundoFluxo := minimaPivo;
+          origemUltimoFundo := barraAtual - larguraPivo;
+          saldoUltimoFundo := saldoNaOrigem;
+        end;
+      end;
+
+      // -1 indica que nenhuma classe foi escolhida. -2 conserva a cor do grafico.
+      cor := -1;
+      if barraConsecutiva and agressaoAtualValida and AgressaoDisponivel(compraAnterior, vendaAnterior) then
+      begin
+        ladoDivergenciaAtual := LadoDivergencia(Open, Close, delta);
+        deltaEngolfa := (Abs(delta) > Abs(deltaAnterior)) and
+          (((delta > 0) and (deltaAnterior < 0)) or ((delta < 0) and (deltaAnterior > 0)));
+        if (CurrentBar() > 1) and (dataAnterior = dataAntepenultima) and (horaAnterior > horaAntepenultima)
+          and (horaAnterior = CalcTime(horaAntepenultima, GraphicOffset()))
+          and AgressaoDisponivel(compraAntepenultima, vendaAntepenultima)
+          and (((ladoDivergenciaAtual = 1) and (deltaAnterior > 0) and (deltaAntepenultimo > 0)) or
+          ((ladoDivergenciaAtual = -1) and (deltaAnterior < 0) and (deltaAntepenultimo < 0))) then
+        begin
+          if ladoDivergenciaAtual = 1 then
+            cor := CorDoSinal(CorDivergenciaDoisDeltasCompra, True)
+          else
+            cor := CorDoSinal(CorDivergenciaDoisDeltasVenda, False);
+        end
+        else if deltaAtualAcimaMedia or (mediaPermiteEngolfo and deltaEngolfa) then
+        begin
+          volumeEngolfa := (quantidadeAnterior > 0) and (Quantity > quantidadeAnterior);
+          rompeFaixaAnterior := False;
+
+          if PrecosValidos(Open, High, Low, Close)
+            and PrecosValidos(aberturaAnterior, maximaAnterior, minimaAnterior, fechamentoAnterior) then
+          begin
+            if ladoComprador then
+              rompeFaixaAnterior := (Close > Open) and (Close > maximaAnterior)
+            else
+              rompeFaixaAnterior := (Close < Open) and (Close < minimaAnterior);
+          end;
+
+          spreadAlinhado := rompeFaixaAnterior and
+            ((ladoComprador and (fechamentoAnterior < aberturaAnterior)) or
+            ((not ladoComprador) and (fechamentoAnterior > aberturaAnterior)));
+
+          ladoDivergenciaAnterior := LadoDivergencia(aberturaAnterior, fechamentoAnterior, deltaAnterior);
+          confirmaPosDivergencia := ((ConfirmacaoPosDivergencia = 1) and volumeEngolfa) or
+            ((ConfirmacaoPosDivergencia = 2) and rompeFaixaAnterior) or
+            ((ConfirmacaoPosDivergencia = 3) and (volumeEngolfa or rompeFaixaAnterior));
+
+          if deltaAtualAcimaMedia and spreadAlinhado and
+            ((ladoComprador and (ladoDivergenciaAnterior = -1)) or
+            ((not ladoComprador) and (ladoDivergenciaAnterior = 1))) then
+          begin
+            if ladoComprador then
+              cor := CorDoSinal(CorSpreadPosDivergenciaCompra, True)
+            else
+              cor := CorDoSinal(CorSpreadPosDivergenciaVenda, False);
+          end
+          else if deltaEngolfa and deltaAtualAcimaMedia and (ladoDivergenciaAnterior <> 0) and confirmaPosDivergencia then
+          begin
+            if ladoComprador then
+              cor := CorDoSinal(CorDeltaPosDivergenciaCompra, True)
+            else
+              cor := CorDoSinal(CorDeltaPosDivergenciaVenda, False);
+          end
+          else if deltaEngolfa and mediaPermiteEngolfo and (spreadAlinhado or volumeEngolfa) then
+          begin
+            if ladoComprador then
+            begin
+              if spreadAlinhado and volumeEngolfa then
+                cor := CorDoSinal(CorTriploCompra, True)
+              else if spreadAlinhado then
+                cor := CorDoSinal(CorDeltaSpreadCompra, True)
+              else
+                cor := CorDoSinal(CorDeltaVolumeCompra, True);
+            end
+            else
+            begin
+              if spreadAlinhado and volumeEngolfa then
+                cor := CorDoSinal(CorTriploVenda, False)
+              else if spreadAlinhado then
+                cor := CorDoSinal(CorDeltaSpreadVenda, False)
+              else
+                cor := CorDoSinal(CorDeltaVolumeVenda, False);
+            end;
+          end;
+        end;
+      end;
+
+      if (cor = -1) and (ladoSinalReteste <> 0) then
+      begin
+        if ladoSinalReteste = 1 then
+          cor := CorDoSinal(CorRetesteCompra, True)
+        else
+          cor := CorDoSinal(CorRetesteVenda, False);
+      end;
+
+      if (cor = -1) and (ladoSinalAcumulado <> 0) then
+      begin
+        if ladoSinalAcumulado = 1 then
+          cor := CorDoSinal(CorDivergenciaAcumuladoCompra, True)
+        else
+          cor := CorDoSinal(CorDivergenciaAcumuladoVenda, False);
+      end;
+
+      if cor >= 0 then
+        PaintBar(cor);
+    end;
+  end;
+end;
