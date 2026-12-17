@@ -6,7 +6,7 @@ Pine v6 `Smart Money Concepts`, © LuxAlgo, revisão fornecida pelo usuário nes
 
 ## Regras por candle
 
-- **Entrada.** `PeriodoSwing` tem padrão 50. Valores abaixo de 10 usam 10. `MostrarPivos` tem padrão desligado e só afeta a exibição. A NTSL usa máxima, mínima e fechamento do ativo e período do gráfico.
+- **Entrada.** `PeriodoSwing` tem padrão 10. Valores abaixo de 10 usam 10. `MostrarPivos` tem padrão desligado e só afeta a exibição. A NTSL usa máxima, mínima e fechamento do ativo e período do gráfico.
 - **Perna e pivô.** Começar com perna de baixa. A partir do candle de índice `n`, comparar a máxima de `n` barras atrás com a maior máxima dos `n` candles seguintes, incluindo o candle em avaliação. Se for estritamente maior, a perna passa a baixa. Senão, se a mínima candidata for estritamente menor que todas as mínimas da janela, a perna passa a alta. Empates com os extremos da janela não qualificam. Se as duas condições forem verdadeiras, prevalece a máxima. Sem condição, conservar a perna anterior.
 - **Confirmação.** Registrar fundo na transição para alta e topo na transição para baixa. O preço é o do candle candidato, e a confirmação ocorre `n` candles depois. O pivô substitui o nível anterior do mesmo lado e pode ser rompido uma vez. Os dois lados têm estados independentes.
 - **Cruzamento.** Atualizar os pivôs antes de avaliar o fechamento. Para alta, o fechamento atual deve superar o nível de topo atual, e o fechamento anterior deve ser menor ou igual ao nível de topo anterior. Para baixa, o fechamento atual deve ficar abaixo do nível de fundo atual, e o fechamento anterior deve ser maior ou igual ao nível de fundo anterior. Exigir que o nível exista nos dois candles e que o pivô atual ainda não tenha sido rompido. Avaliar alta antes de baixa, como no Pine.
@@ -21,7 +21,7 @@ Compare tipo, direção, horário e preço com a referência no TradingView. Reg
 
 ## Estrutura interna
 
-- `MostrarEstruturaInterna` e `FiltroConfluenciaInterna` começam desligados. A janela interna é fixa em 5 candles. Com a estrutura interna ligada, os dois sentidos e tipos de rompimento ficam visíveis.
+- `MostrarEstruturaInterna` começa ligado e `FiltroConfluenciaInterna` começa desligado. A janela interna é fixa em 5 candles. Com a estrutura interna ligada, os dois sentidos e tipos de rompimento ficam visíveis.
 - A estrutura interna aplica as regras de perna, confirmação e cruzamento da seção anterior com seus próprios níveis, viés e estado de consumo. Atualiza os pivôs após o swing e avalia os rompimentos internos antes dos rompimentos de swing. Para cada lado, exige que o nível correspondente do swing já exista e seja diferente do nível interno atual.
 - Com o filtro ativo, compara `High - Max(Close, Open)` com `Min(Close, Open - Low)`. O primeiro valor deve ser maior para alta e menor para baixa. A igualdade bloqueia os dois sentidos. Um cruzamento bloqueado pelo filtro não consome o pivô nem altera o viés.
 - O texto interno leva o prefixo de tipo `BOS` ou `CHoCH`, a palavra `interno` e a direção. Ele fica no candle do rompimento e no preço do nível interno. [Tarefa de validação da estrutura interna](tasks/03-estrutura-interna.md)
@@ -34,7 +34,7 @@ Compare tipo, direção, horário e preço com a referência no TradingView. Reg
 
 ## Order Blocks
 
-- `MostrarBlocosInternos` e `MostrarBlocosSwing` começam desligados. `QuantidadeBlocosInternos` e `QuantidadeBlocosSwing` têm padrão 5. No modo 0, os valores são limitados a 1–20 por grupo e cada faixa tem uma chamada de desenho própria. A quantidade real depende de quantos blocos ativos existem, somando alta e baixa. Os rompimentos internos são calculados quando os blocos internos estão ligados, mesmo com os rótulos internos ocultos.
+- `MostrarBlocosInternos` e `MostrarBlocosSwing` começam ligados. `QuantidadeBlocosInternos` e `QuantidadeBlocosSwing` têm padrão 5. No modo 0, os valores são limitados a 1–20 por grupo e cada faixa tem uma chamada de desenho própria. A quantidade real depende de quantos blocos ativos existem, somando alta e baixa. Os rompimentos internos são calculados quando os blocos internos estão ligados, mesmo com os rótulos internos ocultos.
 - O filtro padrão é ATR de Wilder de 200 candles. Desligar `UsarATRBlocos` usa a média cumulativa do True Range desde o segundo candle. Uma amplitude maior ou igual a duas vezes a medida de volatilidade inverte a máxima e a mínima analisadas, como no Pine. Durante o aquecimento, usam-se os extremos brutos.
 - Em cada rompimento, examinar do candle do pivô até o anterior ao rompimento. Um bloco de alta usa o candle com a menor mínima analisada. Um bloco de baixa usa o candle com a maior máxima analisada. O primeiro candle da janela vence empates, e seus dois limites analisados formam o bloco.
 - O padrão de mitigação usa a mínima para blocos de alta e a máxima para os de baixa. Com `MitigarPorFechamento` ligado, ambos usam o fechamento. Cruzar estritamente o limite correspondente remove o bloco, e tocar o limite mantém o bloco. Se vários limites forem cruzados no mesmo candle, a adaptação remove todos os blocos atingidos naquele candle.
@@ -43,7 +43,7 @@ Compare tipo, direção, horário e preço com a referência no TradingView. Reg
 
 ## EQH/EQL
 
-- `MostrarEQHEQL` vem desligado e habilita a detecção apenas no modo `0`. `BarrasConfirmacaoEQ` tem padrão 3 e mínimo 1. `LimiarEQ` tem padrão 0,1 e é limitado ao intervalo de 0 a 0,5.
+- `MostrarEQHEQL` vem ligado e habilita a detecção no modo `0`. `BarrasConfirmacaoEQ` tem padrão 3 e mínimo 1. `LimiarEQ` tem padrão 0,1 e é limitado ao intervalo de 0 a 0,5.
 - A janela, a perna e o último pivô de cada lado são próprios de EQH/EQL. Começar com perna de baixa e aplicar as mesmas regras de extremo estrito, prioridade do topo e transição usadas no swing. A cada recálculo, recuperar o estado do candle anterior.
 - Na confirmação, comparar o preço candidato ao último pivô confirmado do mesmo tipo. Com ATR disponível e diferença absoluta estritamente menor que `LimiarEQ × ATR(200)`, exibir `EQH` em vermelho ou `EQL` em verde, no preço do candidato e no candle de confirmação. Guardar todo pivô confirmado, inclusive durante o aquecimento e quando o par ficar fora da tolerância.
 - Compartilhar o ATR de Wilder usado pelos Order Blocks, inclusive quando somente EQH/EQL estiver ligado. O primeiro True Range é máxima menos mínima e entra na média inicial de 200 candles. Usar o ATR do candle de confirmação independentemente do filtro de volatilidade dos blocos.
@@ -51,7 +51,7 @@ Compare tipo, direção, horário e preço com a referência no TradingView. Reg
 
 ## Fair Value Gaps
 
-- `MostrarFVG(False)` habilita a camada no modo 0. `FiltroAutomaticoFVG(True)`, `ExtensaoFVG(1)`, `CorFVGAlta(clGreen)` e `CorFVGBaixa(clRed)` controlam filtro, extensão e cores. A extensão tem mínimo zero.
+- `MostrarFVG(True)` habilita a camada no modo 0. `FiltroAutomaticoFVG(True)`, `ExtensaoFVG(20)`, `CorFVGAlta(clGreen)` e `CorFVGBaixa(clRed)` controlam filtro, extensão e cores. A extensão tem mínimo zero.
 - Para A, B e C consecutivos, avaliar em C. Alta exige mínima de C e fechamento de B acima da máxima de A e retorno positivo de B acima do limiar. A faixa vai da máxima de A à mínima de C. Baixa exige máxima de C e fechamento de B abaixo da mínima de A e retorno negativo de B com módulo acima do limiar. A faixa vai da máxima de C à mínima de A. Todas as comparações são estritas.
 - O retorno de B é `(Close[1] - Open[1]) / Open[1]`. Somar os módulos desde o índice 1, inclusive em candles sem gap. O limiar automático é duas vezes a soma dividida pelo índice de C. Com o filtro desligado, o limiar é zero. Abertura zero contribui com zero e impede a formação em C.
 - Remover todos os gaps anteriores de alta se a mínima atravessar a borda inferior e os de baixa se a máxima atravessar a borda superior, antes de inserir um novo gap. Toque exato e preenchimento parcial conservam a faixa. Limitar a lista aos 100 gaps ativos mais recentes depois da mitigação e da inserção. Reavaliar o candle a partir do estado anterior.
@@ -59,16 +59,35 @@ Compare tipo, direção, horário e preço com a referência no TradingView. Reg
 
 ## Zonas Premium, Equilibrium e Discount
 
-- `MostrarZonasPD(False)` habilita as zonas no modo 0. `CorZonaPremium(clRed)`, `CorZonaEquilibrium(clGray)` e `CorZonaDiscount(clTeal)` definem as cores.
+- `MostrarZonasPD(True)` habilita as zonas no modo 0. `CorZonaPremium(clRed)`, `CorZonaEquilibrium(clGray)` e `CorZonaDiscount(clTeal)` definem as cores.
 - Usar os pivôs de `PeriodoSwing` e manter os extremos das zonas em séries próprias. A partir do estado da barra anterior, atualizar o topo com a maior máxima e o fundo com a menor mínima, cada lado após sua primeira confirmação. Desenhar com esse estado. Depois do desenho, cada nova confirmação substitui apenas seu extremo e define a origem comum no candle do pivô. A redefinição passa a valer no desenho do candle seguinte.
 - Desenhar quando os dois extremos estiverem disponíveis e o topo superar o fundo. Medidos a partir do fundo, os limites de Premium são 95% e 100%, os de Equilibrium são 47,5% e 52,5% e os de Discount são 0% e 5%.
 - Exibir somente o conjunto atual, da origem até o último candle disponível. Ancorar data e hora das bordas por sessão e exibir um rótulo no primeiro trecho de cada zona. [Casos de referência](casos.md#zonas-premium-equilibrium-e-discount) · [Tarefa de validação](tasks/07-zonas-premium-discount.md)
 
 ## Breaker Blocks de swing
 
-- `MostrarBreakerBlocks(False)` atua no modo 1 para demanda que vira oferta e no modo 2 para oferta que vira demanda. `OrdemFaixaOB` escolhe a posição nos Breakers ativos separadamente dos OBs ativos. A faixa do Breaker é sempre ancorada.
+- `MostrarBreakerBlocks(True)` atua no modo 1 para demanda que vira oferta e no modo 2 para oferta que vira demanda. `OrdemFaixaOB` escolhe a posição nos Breakers ativos separadamente dos OBs ativos. A faixa do Breaker é sempre ancorada.
 - Para os candles A, B e C do FVG, o OB de swing precisa estar ativo antes de A e ser removido por rompimento em A, B ou C pelas regras atuais dos OBs. Usar os mesmos limites da faixa de OB. Para baixa, a abertura de A deve superar a borda superior e o fechamento de C deve ficar abaixo da inferior. O primeiro candle cuja mínima alcance a borda superior inicia a travessia. Desse candle até C, qualquer fechamento acima da borda superior rejeita a formação. Para alta, espelhar as condições pela borda inferior e pela máxima.
 - Usar a detecção e o filtro automático dos FVGs do gráfico, inclusive com as faixas FVG ocultas. Exigir direção igual à da travessia e largura positiva na interseção com o OB. Usar o intervalo completo do OB no Breaker. BOS, CHoCH e varredura são contexto visual.
 - Ao chegar o candle posterior a C, publicar o Breaker ancorado na data e hora de C. Conservar até 100 ativos por direção. No empate de confirmação, priorizar o OB removido mais recentemente e, no mesmo candle de remoção, o OB criado mais recentemente.
 - Retirar um Breaker de baixa no primeiro fechamento acima da borda superior e um de alta no primeiro fechamento abaixo da inferior. Mostrar a atualização ao chegar o candle seguinte. Um fechamento exatamente na borda preserva o Breaker. Reconstruir a lista a partir da barra anterior a cada reavaliação.
 - Desenhar a faixa selecionada da confirmação em diante com chamadas próprias, em cinza-claro nos dois sentidos. Exibir o rótulo `Breaker` apenas no trecho inicial. [Casos de referência](casos.md#breaker-blocks-de-swing) · [Tarefa de validação](tasks/08-breaker-blocks.md)
+
+## Configuração padrão de Flip, liquidez e Breaker estrutural
+
+- `MostrarFibFlip`, `MostrarExtremeFlip`, `MostrarNiveisLiquidez` e `MostrarOrigemOBBB` começam ligados. `ModoBB(3)` habilita os modelos ICT Strict e SMC Flexible.
+
+## VWAPs ancoradas em eventos estruturais
+
+| Entrada | Evento elegível | Origem do cálculo | Plots |
+| --- | --- | --- | --- |
+| `MostrarVWAPBOS(False)` | Ruptura externa qualificada pelo motor causal e classificada como BOS pelo viés anterior do SMC | Primeiro cruzamento por fechamento, inclusive quando o buffer é alcançado depois | 5 e 6, ciano |
+| `MostrarVWAPSweep(False)` | Grab (LG) ou Sweep (SW) que capture um nível de Swing externo ou EQH/EQL, em BSL ou SSL | Primeira penetração, inclusive quando a recuperação ocorre no candle seguinte | 7 e 8, magenta |
+| `MostrarVWAPSwing(False)` | Topo ou fundo externo admitido no histórico estrutural | Candle do pivô | 9 e 10, amarelo |
+
+- Mostrar somente no modo `ModoFaixaOB=0`. O cálculo de liquidez requerido pela VWAP Sweep é ativado também com `HabilitarCapturasLiquidez=False`. A linha usa os filtros e as fontes públicas habilitadas no motor de liquidez e independe da visibilidade dos marcadores.
+- Na VWAP Sweep, exigir que pelo menos uma das fontes efetivamente tomadas na penetração seja Swing externo ou EQH/EQL. Níveis compartilhados qualificam uma vez. Capturas somente internas, de IDM ou da sessão anterior preservam a âncora ativa. Antes de qualquer captura elegível, a linha fica oculta.
+- Na barra de publicação do evento fechado, selecionar a maior origem recebida para cada VWAP. Trocar a âncora somente se a origem for estritamente posterior à ativa. Preservar os pontos anteriores e alternar entre os dois plots do tipo para deixar a quebra visível. CHoCH, BOS interno, Stop Hunt e pivô interno são inelegíveis.
+- Dividir a soma de `HLC3 × Quantity` pela soma de `Quantity`, incluindo origem e barra atual. `HLC3 = (High + Low + Close) / 3`. Usar duas séries acumuladas comuns e subtrair a base imediatamente anterior à origem. Origem na barra zero tem base zero. Reavaliar a barra em formação a partir dos acumulados da barra anterior.
+- Excluir candles com `Quantity ≤ 0` ou OHLC inconsistente. Enquanto o peso da âncora for zero, omitir o plot. Um candle sem peso conserva o último valor quando houver quantidade acumulada. A mudança de sessão conserva âncora e acumulados.
+- Para `HLC3` de 100 e 104 com quantidades 1 e 3, esperar `(100 × 1 + 104 × 3) / 4 = 103`. Tratar `Quantity` como volume em quantidade. [Manual NTSL](https://downloadserver-cdn.nelogica.com.br/content/profit/manual_ntsl/ManualNTSL.pdf#page=15) · [VWAP Ancorado no Profit](https://ajuda.nelogica.com.br/hc/pt-br/articles/28705539891099-VWAP-Ancorado)

@@ -50,4 +50,11 @@ FVG em outro período e níveis de outros períodos ficam para entregas posterio
 - Permitir ativar separadamente os alertas de CHoCH interno, BOS interno e Unicorn, em ambos os sentidos e com os desenhos ocultos.
 - Avisar uma vez por sinal confirmado em tempo real, sem avisos na carga histórica.
 
+## VWAPs ancoradas em eventos estruturais
+
+- Exibir até três VWAPs sobre os preços no modo padrão do SMC, com opções independentes e desligadas por padrão.
+- A VWAP BOS segue o último BOS externo qualificado. A VWAP Sweep segue o último Grab ou Sweep que capture liquidez de Swing externo ou EQH/EQL. A VWAP Swing segue o último topo ou fundo externo aceito pelo motor estrutural.
+- Cada linha começa a aparecer quando o evento é publicado. O cálculo inclui o candle de origem, atravessa pregões e troca de trecho quando surge uma âncora mais recente.
+- A conferência deve reproduzir os valores calculados por candle e a mesma sequência de trocas no histórico e no Replay. [Especificação das VWAPs](spec.md#vwaps-ancoradas-em-eventos-estruturais)
+
 [Especificação](spec.md) · [LuxAlgo SMC](https://www.luxalgo.com/library/indicator/smart-money-concepts-smc/)

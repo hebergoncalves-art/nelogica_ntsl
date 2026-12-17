@@ -181,10 +181,10 @@ input
   MostrarPivos(False);
   MostrarEstruturaInterna(True);
   FiltroConfluenciaInterna(False);
-  MostrarBlocosInternos(False);
+  MostrarBlocosInternos(True);
   MostrarBlocosSwing(True);
   QuantidadeBlocosInternos(5);
-  QuantidadeBlocosSwing(3);
+  QuantidadeBlocosSwing(5);
   UsarATRBlocos(True);
   MitigarPorFechamento(False);
   ModoFaixaOB(0);
@@ -195,14 +195,14 @@ input
   LimiarEQ(0.1);
   MostrarFVG(True);
   FiltroAutomaticoFVG(True);
-  ExtensaoFVG(1);
+  ExtensaoFVG(20);
   CorFVGAlta(clGreen);
   CorFVGBaixa(clRed);
-  MostrarZonasPD(False);
+  MostrarZonasPD(True);
   CorZonaPremium(clRed);
   CorZonaEquilibrium(clGray);
   CorZonaDiscount(clTeal);
-  MostrarBreakerBlocks(False);
+  MostrarBreakerBlocks(True);
   PeriodoATRSMC(14);
   ToleranciaSMCTicks(1);
   BufferRupturaSMCTicks(1);
@@ -255,8 +255,8 @@ input
   FibCustomMax(100.0);
   ModoLocalizacaoFlip(0);
   ModoRangeFlip(0);
-  MostrarFibFlip(False);
-  MostrarExtremeFlip(False);
+  MostrarFibFlip(True);
+  MostrarExtremeFlip(True);
   MostrarContinuationFlip(False);
   HabilitarIDM(True);
   MostrarIDM(True);
@@ -296,7 +296,7 @@ input
   MinCapturaTicks(1);
   BufferRecuperacaoTicks(1);
   MinPavioGrab(0.0);
-  MostrarNiveisLiquidez(False);
+  MostrarNiveisLiquidez(True);
   MostrarLinhaCaptura(True);
   MostrarRotuloLQ(True);
   MostrarFonteLQ(True);
@@ -319,7 +319,7 @@ input
   FiltroSweepFlip(1);
   ModoCapturaFlip(2);
   // 0 LEGACY, 1 ICT STRICT, 2 SMC FLEXIBLE, 3 BOTH.
-  ModoBB(1);
+  ModoBB(3);
   MostrarBBLegacy(True);
   FonteOBBB(0);
   EscalaBB(2);
@@ -351,7 +351,7 @@ input
   BaseRangeBBATR(1.0);
   MaxLarguraBBATR(0.0);
   MostrarMeioBB(True);
-  MostrarOrigemOBBB(False);
+  MostrarOrigemOBBB(True);
   MostrarCandidatosBB(False);
   MostrarRotuloBB(True);
   MaxBBVisiveis(5);
@@ -387,6 +387,10 @@ input
   AlertasCHoCHInterno(False);
   AlertasBOSInterno(False);
   AlertasUnicorn(False);
+
+  MostrarVWAPBOS(False);
+  MostrarVWAPSweep(False);
+  MostrarVWAPSwing(False);
 
 var
   alertaBarraNova : Boolean;
@@ -766,10 +770,44 @@ var
   flipScore13 : array[0..FlipUltimoIndice] of Integer;
   idmScore13 : array[0..IDMUltimoIndice] of Integer;
 
+  vwapCalcula, vwapFonteElegivel : Boolean;
+  vwapTipo, vwapLag, vwapPlot, vwapOutroPlot, vwapCor, vwapPivoSwing : Integer;
+  vwapQuantidade, vwapPesoAcumulado, vwapValorAcumulado, vwapPeso : Float;
+  vwapHabilitada : array[1..3] of Boolean;
+  vwapNovaOrigem, vwapOrigem, vwapPlotAtivo : array[1..3] of Integer;
+  vwapPesoBase, vwapValorBase : array[1..3] of Float;
+
 begin
   // Gravar data e hora em series antes de consultar candles anteriores.
   dataCandle := Date;
   horaCandle := Time;
+  vwapCalcula := (ModoFaixaOB = 0) and (MostrarVWAPBOS or MostrarVWAPSweep or MostrarVWAPSwing);
+  if vwapCalcula then
+  begin
+    vwapHabilitada[1] := MostrarVWAPBOS;
+    vwapHabilitada[2] := MostrarVWAPSweep;
+    vwapHabilitada[3] := MostrarVWAPSwing;
+    // Cada execução da barra aberta parte do último acumulado fechado.
+    vwapPesoAcumulado := 0;
+    vwapValorAcumulado := 0;
+    if CurrentBar > 0 then
+    begin
+      vwapPesoAcumulado := vwapPesoAcumulado[1];
+      vwapValorAcumulado := vwapValorAcumulado[1];
+    end
+    else
+      for vwapTipo := 1 to 3 do
+      begin
+        vwapOrigem[vwapTipo] := -1;
+        vwapPlotAtivo[vwapTipo] := 2 * vwapTipo + 3;
+      end;
+    vwapQuantidade := Quantity;
+    if (vwapQuantidade > 0) and (High >= Max(Open, Close)) and (Low <= Min(Open, Close)) then
+    begin
+      vwapPesoAcumulado := vwapPesoAcumulado + vwapQuantidade;
+      vwapValorAcumulado := vwapValorAcumulado + ((High + Low + Close) / 3) * vwapQuantidade;
+    end;
+  end;
   calculaBlocosSwing := ((ModoFaixaOB = 0) and MostrarBlocosSwing)
     or (ModoFaixaOB = 1) or (ModoFaixaOB = 2);
   calculaBlocosInternos := ((ModoFaixaOB = 0) and MostrarBlocosInternos)
@@ -869,7 +907,8 @@ begin
     and (MinPavioGrab >= 0) and (MinPavioGrab <= 1) and (MaxBarrasStopHunt >= 2)
     and (ModoConfirmacaoLQ >= 0) and (ModoConfirmacaoLQ <= 2) and (ReacaoPosCapturaATR >= 0)
     and (MaxBarrasConfirmacaoLQ >= 1);
-  lqPublico := lqConfigValida and (HabilitarCapturasLiquidez or lqInternoNecessario or integracaoIDM);
+  lqPublico := lqConfigValida and (HabilitarCapturasLiquidez or lqInternoNecessario or integracaoIDM
+    or (vwapCalcula and MostrarVWAPSweep));
   lqPrivadoBB := lqConfigValida and bbPrecisaLQ and ((not lqPublico) or (not FonteSwingInterno) or (not FonteSwingExterno));
   lqCalcula := lqPublico or lqPrivadoBB;
   lqUltimoLado := 2;
@@ -889,7 +928,7 @@ begin
     lqSessaoValida := Mod(lqSessaoDuracao, IntervaloSessaoLQ) = 0;
   end;
   smcCalcula := DebugSMC or flipCalcula or idmCalcula or lqCalcula or bbCalcula or AlertasFVG
-    or AlertasCHoCHInterno or AlertasBOSInterno;
+    or AlertasCHoCHInterno or AlertasBOSInterno or vwapCalcula;
 
   smcColeta := False;
   if smcCalcula then
@@ -2427,6 +2466,9 @@ begin
     begin
       smcOrigemPublicada := smcBarra;
       smcUltimaPublicacao := smcBarra;
+      if vwapCalcula then
+        for vwapTipo := 1 to 3 do
+          vwapNovaOrigem[vwapTipo] := -1;
       smcPrimeiro := smcQuadro * SMCLote;
       smcUltimo := smcPrimeiro + smcLotes[smcQuadro] - 1;
       smcDataConfirmada := dataCandle[1];
@@ -2754,6 +2796,24 @@ begin
                   lqFonte := lqFonteProxima[lqFonte];
                 end;
               end;
+            end;
+
+            if vwapCalcula and MostrarVWAPSweep and (lqLado <= 2)
+              and (((lqEstado[lqNivel] = LQGrab) and (lqPublicacao[lqNivel] = CurrentBar))
+                or ((lqDesfecho[lqNivel] = LQSweep) and (lqPublicacaoDesfecho[lqNivel] = CurrentBar)))
+              and (lqFim[lqNivel] > Max(vwapOrigem[2], vwapNovaOrigem[2])) then
+            begin
+              // Os aliases tomados foram registrados na penetração, inclusive para SW.
+              vwapFonteElegivel := False;
+              lqFonte := lqPrimeiraFonte[lqNivel];
+              while (lqFonte >= 0) and not vwapFonteElegivel do
+              begin
+                vwapFonteElegivel := lqFonteTomada[lqFonte]
+                  and ((lqFonteTipo[lqFonte] = LQPivoSwing) or (lqFonteTipo[lqFonte] = LQPoolEQ));
+                lqFonte := lqFonteProxima[lqFonte];
+              end;
+              if vwapFonteElegivel then
+                vwapNovaOrigem[2] := lqFim[lqNivel];
             end;
 
             if (lqLado <= 2) and (ModoConfirmacaoLQ > 0) then
@@ -3113,6 +3173,9 @@ begin
           // Uma ruptura causal usa somente contexto disponivel antes da barra.
           if smcResultado = SMCQualificado then
           begin
+            if vwapCalcula and MostrarVWAPBOS and (smcEscala = 1)
+              and (smcEventoBrutoLo[smcQuebra] <> -smcDirecao) then
+              vwapNovaOrigem[1] := Max(vwapNovaOrigem[1], smcEventoNascimento[smcQuebra]);
             if bbCalcula then
             begin
               bbFatoRuptura[smcLado] := smcEventoNascimento[smcQuebra] + 1;
@@ -3528,6 +3591,14 @@ begin
             end;
           end;
         end;
+
+      if vwapCalcula and MostrarVWAPSwing and (smcHistTotal[1] > 0) then
+      begin
+        // Consultar após a admissão dos dois lados, que pode retirar um pivô ambíguo.
+        vwapPivoSwing := SMCHistPivos + Mod(smcHistInicio[1] + smcHistTotal[1] - 1, SMCHistPivos);
+        if smcHistConfirmacao[vwapPivoSwing] = smcBarra then
+          vwapNovaOrigem[3] := smcHistOrigem[vwapPivoSwing];
+      end;
 
       // Particoes por familia, escala e lado. A identidade de um OB/FVG e
       // preservada na saida; o lote tambem guarda o fato de remocao de t.
@@ -6880,11 +6951,57 @@ begin
             end;
         end;
       end;
+      if vwapCalcula then
+        for vwapTipo := 1 to 3 do
+          if vwapNovaOrigem[vwapTipo] > vwapOrigem[vwapTipo] then
+          begin
+            if vwapOrigem[vwapTipo] >= 0 then
+            begin
+              if Mod(vwapPlotAtivo[vwapTipo], 2) = 1 then
+                vwapPlotAtivo[vwapTipo] := vwapPlotAtivo[vwapTipo] + 1
+              else
+                vwapPlotAtivo[vwapTipo] := vwapPlotAtivo[vwapTipo] - 1;
+            end;
+            vwapOrigem[vwapTipo] := vwapNovaOrigem[vwapTipo];
+            vwapPesoBase[vwapTipo] := 0;
+            vwapValorBase[vwapTipo] := 0;
+            if vwapOrigem[vwapTipo] > 0 then
+            begin
+              vwapLag := CurrentBar - vwapOrigem[vwapTipo] + 1;
+              vwapPesoBase[vwapTipo] := vwapPesoAcumulado[vwapLag];
+              vwapValorBase[vwapTipo] := vwapValorAcumulado[vwapLag];
+            end;
+          end;
       smcTemAnterior := smcBarraValida;
     end;
   end;
 
 
+
+  if vwapCalcula then
+    for vwapTipo := 1 to 3 do
+      if vwapHabilitada[vwapTipo] then
+      begin
+        vwapPlot := vwapPlotAtivo[vwapTipo];
+        vwapOutroPlot := vwapPlot - 1;
+        if Mod(vwapPlot, 2) = 1 then
+          vwapOutroPlot := vwapPlot + 1;
+        NoPlot(vwapOutroPlot);
+        vwapPeso := vwapPesoAcumulado - vwapPesoBase[vwapTipo];
+        if (vwapOrigem[vwapTipo] >= 0) and (vwapPeso > 0) then
+        begin
+          vwapCor := clAqua;
+          if vwapTipo = 2 then
+            vwapCor := clFuchsia
+          else if vwapTipo = 3 then
+            vwapCor := clYellow;
+          PlotN(vwapPlot, (vwapValorAcumulado - vwapValorBase[vwapTipo]) / vwapPeso);
+          SetPlotColor(vwapPlot, vwapCor);
+          SetPlotWidth(vwapPlot, 2);
+        end
+        else
+          NoPlot(vwapPlot);
+      end;
 
   if DebugSMC and (ModoFaixaOB = 0) and LastBarOnChart then
   begin

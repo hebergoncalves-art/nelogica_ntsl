@@ -226,7 +226,7 @@ function runtime(program, bars, overrides = {}, tick = 1) {
     else if (series.has(name)) values.set(name, []);
     else values.set(name, defaultValue(type));
   }
-  const candleFields = { open: 0, high: 1, low: 2, close: 3, date: 4, time: 5, volume: 6 };
+  const candleFields = { open: 0, high: 1, low: 2, close: 3, date: 4, time: 5, volume: 6, quantity: 7 };
   let index = 0;
   let last = false;
   let drawing;
@@ -279,7 +279,7 @@ function runtime(program, bars, overrides = {}, tick = 1) {
         for (let lag = 1; lag < count; lag++) result = select(result, model.get(field, lag));
         return result;
       }
-      assert.match(name, /^(plot[234]?|plottext|noplot|setplotcolor|setplotwidth|horizontallinecustom|linesegment|alert)$/);
+      assert.match(name, /^(plot[234n]?|plottext|noplot|setplotcolor|setplotwidth|horizontallinecustom|linesegment|alert)$/);
       drawing.push([name, ...args]);
       return 0;
     },
@@ -313,14 +313,15 @@ const integrationDefaults = {
   fibpreferencialbb: 61.8, fibextremobb: 81.8, maxdistbarrasflipbb: 10,
   mostrarscoresmc: false, alertassmc: false, alertasfvg: false,
   alertaschochinterno: false, alertasbosinterno: false, alertasunicorn: false,
+  mostrarvwapbos: false, mostrarvwapsweep: false, mostrarvwapswing: false,
 };
 // As regressões executam a lógica atual com os defaults anteriores.
 const updated = { ...integrated, inputs: { ...acceptedManagedBB.inputs, ...integrationDefaults } };
 
 function dated(rows) {
-  return rows.map(([open, high, low, close, volume = 0], index) => {
+  return rows.map(([open, high, low, close, volume = 0, quantity = 0], index) => {
     const minutes = 570 + (index % 16) * 5;
-    return [open, high, low, close, calcDate(1261102, Math.floor(index / 16)), Math.floor(minutes / 60) * 100 + minutes % 60, volume];
+    return [open, high, low, close, calcDate(1261102, Math.floor(index / 16)), Math.floor(minutes / 60) * 100 + minutes % 60, volume, quantity];
   });
 }
 
@@ -565,6 +566,22 @@ function liquidityFixture(rows, entries, { config = {}, historical = false, repe
   return { bars, model, trace };
 }
 
+function vwapPlots(drawing) {
+  return drawing.filter(([action]) => action === 'plotn').map(([, plot, value]) => [plot, value]);
+}
+
+function expectVwap(drawing, plot, bars, origin, current) {
+  const points = vwapPlots(drawing);
+  assert.equal(points.length, 1);
+  assert.equal(points[0][0], plot);
+  const [value, weight] = bars.slice(origin, current + 1).reduce(([sum, count], row) => {
+    const [, high, low, close, , , , quantity] = row;
+    return [sum + (high + low + close) / 3 * quantity, count + quantity];
+  }, [0, 0]);
+  assert.ok(Math.abs(points[0][1] - value / weight) < 1e-9);
+  assert.ok(drawing.some(([action, slot]) => action === 'noplot' && slot === (plot % 2 === 0 ? plot - 1 : plot + 1)));
+}
+
 function liquidityArchive(model) {
   return [1, 2].flatMap((side) => Array.from({ length: model.element('lqtotalniveis', side) }, (_, index) => {
     const slot = (side - 1) * 100 + index;
@@ -772,13 +789,150 @@ function idmSecondBOS(level = 110) {
 }
 
 const cases = {
+  V01() {
+    // Rompimento em 4, qualificado em 6 por buffer de três ticks.
+    const closes = [100, 100, 100, 110, 111, 112, 113, 114, 115];
+    for (const direction of [1, -1]) {
+      const rows = closes.map((close, index) => {
+        const price = direction === 1 ? close : 200 - close;
+        return [price, price + 1, price - 1, price, 1000, index + 1];
+      });
+      const lane = direction === 1 ? 3 : 4;
+      const level = direction === 1 ? 110 : 90;
+      const config = { MostrarVWAPBOS: true, BufferRupturaSMCTicks: 3, HabilitarCapturasLiquidez: false };
+      const run = (scaleOffset, bias) => liquidityFixture(rows, {
+        2: [fact(lane + scaleOffset, 1, level)], 4: [fact(lane + scaleOffset + 4, 1, level, bias)],
+      }, { program: integrated, config, repeat: true });
+      const result = run(0, direction);
+      assert.ok(result.trace.slice(0, 7).every((drawing) => vwapPlots(drawing).length === 0));
+      expectVwap(result.trace[7], 5, result.bars, 4, 7);
+      expectVwap(result.trace[8], 5, result.bars, 4, 8);
+      for (const excluded of [run(0, -direction), run(-2, direction)]) {
+        assert.ok(excluded.trace.every((drawing) => vwapPlots(drawing).length === 0));
+      }
+    }
+    return 'BOS externo espelhado, buffer tardio, exclusão de CHoCH e ruptura interna';
+  },
+  V02() {
+    const common = [[100, 110, 94, 100], [100, 109, 96, 100]];
+    const rowsByPattern = {
+      LG: [...common, [108, 112, 104, 108], [108, 109, 103, 106]],
+      SW: [...common, [106, 112, 104, 111], [111, 115, 104, 109]],
+      SH: [...common, [106, 112, 104, 111], [111, 115, 104, 112], [112, 114, 104, 109]],
+    };
+    for (const [pattern, rows] of Object.entries(rowsByPattern)) {
+      for (const side of [1, 2]) {
+        const prices = [...rows, [105, 106, 99, 103], [103, 104, 99, 102]].map(([o, h, l, c], index) =>
+          [...(side === 1 ? [o, h, l, c] : [200 - o, 200 - l, 200 - h, 200 - c]), 1000, index + 1]);
+        const level = side === 1 ? 110 : 90;
+        const internal = fact(side, 0, level);
+        const swing = fact(side + 2, 0, level);
+        const equal = { ...fact(side + 14, 0, level), ref: 0 };
+        const config = { MostrarVWAPSweep: true, HabilitarCapturasLiquidez: false, MostrarSweep: false };
+        const options = { program: integrated, config, repeat: true };
+        for (const [entries, eligible] of [[[swing], true], [[equal], true],
+          [[internal, swing, equal], true], [[internal], false]]) {
+          const events = { 1: entries };
+          const result = liquidityFixture(prices, events, options);
+          assert.deepEqual(liquidityFixture(prices, events, { ...options, historical: true }).trace.map(vwapPlots),
+            result.trace.map(vwapPlots));
+          const published = pattern === 'LG' ? 3 : 4;
+          assert.ok(result.trace.slice(0, published).every((drawing) => vwapPlots(drawing).length === 0));
+          if (eligible && pattern !== 'SH') expectVwap(result.trace[published], 7, result.bars, 2, published);
+          else assert.ok(result.trace.every((drawing) => vwapPlots(drawing).length === 0));
+          assert.ok(result.trace.every((drawing) => segments(drawing).length === 0));
+        }
+        for (const source of ['lqinducement', 'lqsessaoanterior']) {
+          const result = liquidityFixture(prices, { 1: [swing] }, {
+            ...options, before(model, index) {
+              if (index !== 3) return;
+              const slot = (side - 1) * 100;
+              const alias = model.element('lqprimeirafonte', slot);
+              model.set('lqfontetipo', model.get(source), alias);
+              if (source === 'lqinducement') model.set('lqfonteidmslot', 0, alias);
+            },
+          });
+          assert.ok(result.trace.every((drawing) => vwapPlots(drawing).length === 0));
+        }
+      }
+    }
+    return 'LG e SW espelhados de Swing ou EQH/EQL, aliases combinados e exclusão das demais fontes e de SH';
+  },
+  V03() {
+    const rows = [[100, 100, 100, 100, 4000, 1], [104, 104, 104, 104, 1000, 3],
+      [300, 300, 300, 300, 0, 0], [200, 199, 198, 200, 0, 10], [92, 92, 92, 92, 5000, 2],
+      [96, 96, 96, 96, 0, 2], [100, 100, 100, 100, 0, 2], [98, 98, 98, 98, 0, 2],
+      [99, 99, 99, 99, 0, 2], [100, 100, 100, 100, 0, 2]];
+    const events = { 1: [fact(3, 0, 100)], 4: [fact(2, 4, 92)], 5: [fact(4, 4, 92)], 8: [fact(3, 7, 100)] };
+    const options = { program: integrated, config: { MostrarVWAPSwing: true, HabilitarCapturasLiquidez: false },
+      clock: { 4: [1261103, 930] }, repeat: true };
+    const result = liquidityFixture(rows, events, options);
+    assert.deepEqual(result.trace.slice(0, 4).map(vwapPlots), [[], [], [[9, 103]], [[9, 103]]]);
+    assert.equal(vwapPlots(result.trace[5])[0][0], 9);
+    expectVwap(result.trace[6], 10, result.bars, 4, 6);
+    expectVwap(result.trace[8], 10, result.bars, 4, 8);
+    expectVwap(result.trace[9], 9, result.bars, 7, 9);
+    result.bars[9][7] = 5;
+    expectVwap(result.model.step(9), 9, result.bars, 7, 9);
+    expectVwap(result.model.step(9), 9, result.bars, 7, 9);
+    const zero = liquidityFixture(rows.map((row) => [...row.slice(0, 5), 0]), events, options);
+    assert.ok(zero.trace.every((drawing) => vwapPlots(drawing).length === 0));
+    return 'Swing externo, 103 com pesos 1 e 3, volume zero, OHLC inválido, virada e reavaliação intrabar';
+  },
+  V04() {
+    const rows = [[100, 110, 90, 100], [100, 109, 91, 100], [106, 112, 104, 111],
+      [108, 109, 88, 100], [100, 108, 93, 101]];
+    for (const mirror of [false, true]) {
+      const prices = rows.map(([o, h, l, c], index) =>
+        [...(mirror ? [200 - o, 200 - l, 200 - h, 200 - c] : [o, h, l, c]), 0, index + 1]);
+      const result = liquidityFixture(prices, { 1: [fact(3, 0, 110), fact(4, 0, 90)] }, {
+        program: integrated, config: { MostrarVWAPSweep: true },
+      });
+      expectVwap(result.trace[4], 7, result.bars, 3, 4);
+    }
+
+    const bars = swingBars().map((bar, index) => [...bar.slice(0, 7), index + 1]);
+    const options = { PeriodoSwing: 10, MostrarVWAPBOS: true, MostrarVWAPSweep: true, MostrarVWAPSwing: true };
+    const all = runtime(integrated, bars, options);
+    const quiet = runtime(integrated, bars, { ...options, ModoFaixaOB: 1 });
+    const seen = new Set();
+    for (let index = 0; index < bars.length; index++) {
+      for (const [plot] of vwapPlots(all.step(index))) seen.add(Math.floor((plot - 5) / 2));
+      assert.deepEqual(vwapPlots(quiet.step(index)), []);
+    }
+    assert.deepEqual([...seen].sort(), [0, 1, 2]);
+
+    const previous = compile(execFileSync('git', ['show', `af7804e:${path}`], { cwd: root }));
+    const history = generated(260).map((bar, index) => [...bar.slice(0, 7), index + 1]);
+    for (const mode of [0, 1, 2, 3, 4]) {
+      const config = { PeriodoSwing: 10, ModoFaixaOB: mode };
+      const before = runtime(previous, history, config);
+      const after = runtime(integrated, history, { ...previous.inputs, ...config });
+      history.forEach((_, index) => assert.deepEqual(after.step(index), before.step(index)));
+    }
+    return 'capturas simultâneas, três linhas com OHLC, restrição ao modo 0 e paridade com VWAPs desligadas';
+  },
+  V05() {
+    const rows = [[100, 110, 90, 100], [100, 109, 91, 100], [106, 112, 95, 108],
+      [102, 115, 94, 105], [99, 109, 88, 98], [103, 111, 95, 104],
+      [106, 117, 93, 109], [102, 109, 94, 104]]
+      .map((row, index) => [...row, 0, index + 1]);
+    const result = liquidityFixture(rows, {
+      1: [fact(3, 0, 110), fact(2, 0, 90)], 4: [fact(3, 3, 115)],
+    }, { program: integrated, config: { MostrarVWAPSweep: true }, repeat: true });
+    assert.ok(liquidityArchive(result.model).some(({ side, fim, estado }) =>
+      side === 2 && fim === 4 && estado === result.model.get('lqgrab')));
+    for (let bar = 3; bar <= 6; bar++) expectVwap(result.trace[bar], 7, result.bars, 2, bar);
+    expectVwap(result.trace[7], 8, result.bars, 6, 7);
+    return 'captura interna mantém a média e a próxima captura externa abre um novo trecho';
+  },
   AE01() {
     assert.doesNotMatch(candidate.toString(), /\b(?:HabilitarAbsorcaoExaustao|AlertasAbsorcaoExaustao|PerfilAbsorcaoExaustao|AgressionVolBuy|AgressionVolSell)\b/i);
     const prior = compile(preAbsorptionSource);
     const bars = generated(500);
     for (const config of [{}, { ModoFaixaOB: 2, MostrarBreakerBlocks: true }]) {
       const expected = runtime(prior, bars, config);
-      const current = runtime(integrated, bars, config);
+      const current = runtime(integrated, bars, { ...prior.inputs, ...config });
       bars.forEach((_, index) => {
         const last = index === bars.length - 1;
         assert.deepEqual(current.step(index, last), expected.step(index, last), `barra ${index}`);
@@ -879,6 +1033,7 @@ const cases = {
       ['filtrovolumebb', 0], ['filtrofibbb', 0], ['fibpreferencialbb', 61.8], ['fibextremobb', 81.8],
       ['maxdistbarrasflipbb', 10], ['mostrarscoresmc', false], ['alertassmc', false], ['alertasfvg', false],
       ['alertaschochinterno', false], ['alertasbosinterno', false], ['alertasunicorn', false],
+      ['mostrarvwapbos', false], ['mostrarvwapsweep', false], ['mostrarvwapswing', false],
     ]);
     assert.equal(sha(acceptedManagedBBSource), '5f4d48907bbf0ffba490d63e91889e5f66ba61669957083403d83ef278d7e817');
     assert.deepEqual(Object.entries(updated.inputs).slice(0, Object.keys(acceptedManagedBB.inputs).length),
@@ -3072,10 +3227,14 @@ const cases = {
     const expectedDefaults = {
       periodoswing: 10,
       mostrarestruturainterna: true,
+      mostrarblocosinternos: true,
       mostrarblocosswing: true,
-      quantidadeblocosswing: 3,
+      quantidadeblocosswing: 5,
       mostrareqheql: true,
       mostrarfvg: true,
+      extensaofvg: 20,
+      mostrarzonaspd: true,
+      mostrarbreakerblocks: true,
       habilitarflip: true,
       mostrarflip: true,
       maxbarrasflip: 48,
@@ -3086,20 +3245,24 @@ const cases = {
       filtrodispflip: 1,
       filtrofvgflip: 1,
       filtrovolumeflip: 1,
+      mostrarfibflip: true,
+      mostrarextremeflip: true,
       habilitaridm: true,
       mostraridm: true,
       maxidmsvisiveis: 4,
       habilitarcapturasliquidez: true,
       mostrarcapturasliquidez: true,
       bufferrecuperacaoticks: 1,
+      mostrarniveisliquidez: true,
       maxcapturaslqvisiveis: 8,
       maxbarrasstophunt: 3,
       fonteeqh_eql: true,
       filtrosweepflip: 1,
       modocapturaflip: 2,
-      modobb: 1,
+      modobb: 3,
       mostrarbbestrutural: true,
       maxbarrascapturaquebra: 18,
+      mostrarorigemobbb: true,
       maxbbvisiveis: 5,
       mostrarinvalidadasbb: 0,
       maxidadebb: 36,
@@ -3123,7 +3286,7 @@ const cases = {
         assert.equal(model.get(flag), true, flag);
       }
       assert.equal(model.get('periodo'), 10);
-      assert.equal(model.get('modobb'), 1);
+      assert.equal(model.get('modobb'), 3);
       assert.ok(trace.flat().some(([name]) => name === 'horizontallinecustom'));
       assert.ok(trace.every((calls) => calls.every(([name]) => name !== 'alert')));
     }
