@@ -57,4 +57,11 @@ FVG em outro período e níveis de outros períodos ficam para entregas posterio
 - Cada linha começa a aparecer quando o evento é publicado. O cálculo inclui o candle de origem, atravessa pregões e troca de trecho quando surge uma âncora mais recente.
 - A conferência deve reproduzir os valores calculados por candle e a mesma sequência de trocas no histórico e no Replay. [Especificação das VWAPs](spec.md#vwaps-ancoradas-em-eventos-estruturais)
 
+## Mapa de liquidez e qualidade de POIs
+
+- Oferecer dois controles independentes, inicialmente desligados, sobre o gráfico de preço do SMC.
+- Mostrar níveis de calendário e sessão e destacar o candidato ativo mais próximo em cada direção, com origem, estado, idade, visitas, distância e quantidade aproximada. Preservar os consumidores atuais de capturas.
+- Exibir no mapa o pico de volume relativo em quantidade da visita mais recente, com período configurável e conferência por candle fechado.
+- Mostrar evidências quantitativas e frescor de Order Blocks e FVGs já detectados pelo SMC. A calibração de notas requer histórico real separado cronologicamente por família de POI.
+
 [Especificação](spec.md) · [LuxAlgo SMC](https://www.luxalgo.com/library/indicator/smart-money-concepts-smc/)
