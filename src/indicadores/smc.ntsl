@@ -145,9 +145,9 @@ const
   IDMCandidato = 14;
 
   LQCapacidadeNiveis = 100;
-  LQUltimoNivel = 399;
+  LQUltimoNivel = 599;
   LQCapacidadeFontes = 600;
-  LQUltimaFonte = 2399;
+  LQUltimaFonte = 3599;
   LQLimiteVisual = 20;
   LQUltimoVisual = 40;
   LQLivre = 0;
@@ -170,6 +170,9 @@ const
   LQInducement = 3;
   LQPoolEQ = 4;
   LQSessaoAnterior = 5;
+  LQDiaAnterior = 6;
+  LQSemanaAnterior = 7;
+  LQAbertura = 8;
   LQConfirmacaoPendente = 1;
   LQConfirmacaoValida = 2;
   LQConfirmacaoIndisponivel = 3;
@@ -391,6 +394,12 @@ input
   MostrarVWAPBOS(False);
   MostrarVWAPSweep(False);
   MostrarVWAPSwing(False);
+
+  HabilitarMapaLiquidez(False);
+  MinutosOpeningRange(30);
+  FaixaProximidadeLQTicks(1);
+  MostrarQualidadePOI(False);
+  PeriodoRVOLMapa(60);
 
 var
   alertaBarraNova : Boolean;
@@ -710,7 +719,7 @@ var
   lqDiaInicio, lqHoraInicio, lqDiaDireita, lqHoraDireita, lqCor, lqEstilo : Integer;
   lqIdadeRecuperacao, lqMomentoTerminal, lqMomentoOutro : Integer;
   lqRotulo, lqNomeLado : String;
-  lqTotalNiveis, lqTotalFontes, lqFontesLivres, lqDiagnostico, lqBarraDiagnostico : array[1..4] of Integer;
+  lqTotalNiveis, lqTotalFontes, lqFontesLivres, lqDiagnostico, lqBarraDiagnostico : array[1..6] of Integer;
   lqPublico, lqPrivadoBB, lqConfigValida : Boolean;
   lqUltimoLado, lqIDLadoBB : Integer;
   lqID, lqEstado, lqOrigemNivel, lqTicks, lqPrimeiraFonte, lqAtivacao, lqDia, lqHora : array[0..LQUltimoNivel] of Integer;
@@ -777,7 +786,41 @@ var
   vwapNovaOrigem, vwapOrigem, vwapPlotAtivo : array[1..3] of Integer;
   vwapPesoBase, vwapValorBase : array[1..3] of Float;
 
+  mapaCalcula, mapaORValido, mapaSemanaValida, mapaDentro : Boolean;
+  mapaUltimoLado, mapaIDTotal, mapaGrupo, mapaMinuto, mapaDistanciaSessao,
+    mapaProximaSessao, mapaChaveOR, mapaSemana, mapaProximaSemana, mapaExtremo : Integer;
+  mapaRenova, mapaPublica : array[1..3] of Boolean;
+  mapaRef : array[1..3] of Integer;
+  mapaPreco, mapaOrigem : array[1..6] of Integer;
+  mapaSemanaPreco, mapaSemanaOrigem : array[1..2] of Integer;
+  mapaVisitas : array[0..LQUltimoNivel] of Integer;
+  mapaIntersecao : array[0..LQUltimoNivel] of Boolean;
+  mapaQuantidade : array[0..LQUltimoNivel] of Float;
+  mapaPicoRVOL : array[0..LQUltimoNivel] of Float;
+  mapaRVOLBarra, mapaRVOLSoma : Float;
+  mapaRVOLLag : Integer;
+  mapaRVOLJanelaValida : Boolean;
+  mapaTopoSwing, mapaFundoSwing, mapaPos, mapaPar, mapaSlot, mapaLado, mapaDist,
+    mapaFechamento, mapaMomento, mapaOutroMomento, mapaPosVisual, mapaCandidato,
+    mapaCor, mapaFimDia, mapaFimHora : Integer;
+  mapaVisual : array[1..10] of Integer;
+  mapaTemFonte : array[1..8] of Boolean;
+  mapaRotulo : String;
+
+  qualidadeCalcula, qualidadeDentro, qualidadeATRAnteriorValido : Boolean;
+  qualidadeATRAnterior, qualidadeATRImpulso, qualidadeSoma, qualidadeProfundidade : Float;
+  qualidadeLag, qualidadeMedida, qualidadeFaixa, qualidadeGrupo, qualidadeLado,
+    qualidadeSlot, qualidadeBase, qualidadeFimFaixa, qualidadeDirecao,
+    qualidadeCaptura, qualidadeInicioCaptura, qualidadeEstrutura, qualidadeVisivel, qualidadeCor : Integer;
+  qualidadeRupturaOrigem, qualidadeRupturaRef, qualidadeRupturaTipo : array[1..4] of Integer;
+  qualidadeAtivacao, qualidadeVisitas, qualidadeMitigacoes, qualidadeContexto,
+    qualidadeImpacto : array[0..SMCUltimoIndice] of Integer;
+  qualidadeContato, qualidadeMitigouNaVisita : array[0..SMCUltimoIndice] of Boolean;
+  qualidadeDisp, qualidadeCorpo, qualidadeVolume, qualidadeMitigacao, qualidadeLarguraATR : array[0..SMCUltimoIndice] of Float;
+  qualidadeRotulo : String;
+
 begin
+  qualidadeCalcula := MostrarQualidadePOI and (ModoFaixaOB = 0);
   // Gravar data e hora em series antes de consultar candles anteriores.
   dataCandle := Date;
   horaCandle := Time;
@@ -852,8 +895,8 @@ begin
   unicornCalcula := bbVidaCalcula and integracaoValida and (MostrarUnicorn or AlertasSMC or AlertasUnicorn);
   bbUsaFVG13 := unicornCalcula or (bbUsaFiltros13 and integracaoValida and (FiltroFVG_BB > 0));
   calculaPD := ((ModoFaixaOB = 0) and MostrarZonasPD) or DebugSMC;
-  calculaOBInterno := calculaBlocosInternos or DebugSMC or (bbUsaLux and (EscalaBB <> 1));
-  calculaOBSwing := calculaBlocosSwing or DebugSMC or (bbUsaLux and (EscalaBB <> 0));
+  calculaOBInterno := calculaBlocosInternos or DebugSMC or (bbUsaLux and (EscalaBB <> 1)) or qualidadeCalcula;
+  calculaOBSwing := calculaBlocosSwing or DebugSMC or (bbUsaLux and (EscalaBB <> 0)) or qualidadeCalcula;
   flipConfigValida := (EscalaFlip >= 0) and (EscalaFlip <= 2)
     and (ReacaoMinFlipATR >= 0) and (MaxBarrasFlip >= 0);
   idmConfigValida := (ModoIDM >= 0) and (ModoIDM <= 3) and (MinPullbackIDMATR >= 0) and (MinReacaoIDMATR >= 0)
@@ -887,7 +930,7 @@ begin
   flipTemFiltro := (FiltroDispFlip > 0) or (FiltroFVGFlip > 0) or (FiltroVolumeFlip > 0)
     or (FiltroIDMFlip > 0) or (FiltroSweepFlip > 0);
   flipUsaFib := (FiltroFibFlip > 0) or MostrarFibFlip or (idmUsaConfluencia and (FiltroFibIDM > 0));
-  calculaFVG := exibeFVG or DebugSMC;
+  calculaFVG := exibeFVG or DebugSMC or qualidadeCalcula;
   flipDetectaFVG := flipCalcula and flipAvancadoValido and (FiltroFVGFlip > 0);
   poiConfigValida := (TipoZonaFlip >= 0) and (TipoZonaFlip <= 2)
     and (MaxBuscaOrigemFlip >= 1) and (MaxBaseCandlesFlip >= 1) and (BaseRangeFlipATR >= 0)
@@ -914,9 +957,14 @@ begin
   lqUltimoLado := 2;
   if lqPrivadoBB then
     lqUltimoLado := 4;
+  mapaCalcula := HabilitarMapaLiquidez and (ModoFaixaOB = 0) and lqConfigValida
+    and (FaixaProximidadeLQTicks >= 0);
+  mapaUltimoLado := lqUltimoLado;
+  if mapaCalcula then
+    mapaUltimoLado := 6;
   lqCalculoOculto := lqCalcula and not HabilitarCapturasLiquidez;
   observaEQ := calculaEQ or DebugSMC or (lqPublico and FonteEQH_EQL);
-  lqSessaoValida := lqPublico and FonteSessaoAnterior and (IntervaloSessaoLQ > 0)
+  lqSessaoValida := ((lqPublico and FonteSessaoAnterior) or mapaCalcula) and (IntervaloSessaoLQ > 0)
     and (InicioSessaoLQ >= 0) and (InicioSessaoLQ <= 2359) and (Mod(InicioSessaoLQ, 100) < 60)
     and (FimSessaoLQ >= 0) and (FimSessaoLQ <= 2359) and (Mod(FimSessaoLQ, 100) < 60)
     and (InicioSessaoLQ <> FimSessaoLQ);
@@ -927,8 +975,12 @@ begin
     lqSessaoDuracao := Mod(lqSessaoFimMin - lqSessaoInicioMin + 1440, 1440);
     lqSessaoValida := Mod(lqSessaoDuracao, IntervaloSessaoLQ) = 0;
   end;
+  mapaORValido := False;
+  if mapaCalcula and lqSessaoValida then
+    mapaORValido := (MinutosOpeningRange > 0) and (MinutosOpeningRange <= lqSessaoDuracao)
+      and (Mod(MinutosOpeningRange, IntervaloSessaoLQ) = 0);
   smcCalcula := DebugSMC or flipCalcula or idmCalcula or lqCalcula or bbCalcula or AlertasFVG
-    or AlertasCHoCHInterno or AlertasBOSInterno or vwapCalcula;
+    or AlertasCHoCHInterno or AlertasBOSInterno or vwapCalcula or mapaCalcula or qualidadeCalcula;
 
   smcColeta := False;
   if smcCalcula then
@@ -966,12 +1018,12 @@ begin
       smcATR := 0;
       smcATRDisponivel := False;
       smcTemAnterior := False;
-      if lqCalcula then
+      if lqCalcula or mapaCalcula then
       begin
         lqIDTotal := 0;
         lqIDLadoBB := 0;
         lqSessaoEmCurso := False;
-        for lqLado := 1 to lqUltimoLado do
+        for lqLado := 1 to mapaUltimoLado do
         begin
           lqTotalNiveis[lqLado] := 0;
           lqTotalFontes[lqLado] := 0;
@@ -979,6 +1031,21 @@ begin
           lqDiagnostico[lqLado] := 0;
           lqBarraDiagnostico[lqLado] := -1;
         end;
+      end;
+      if mapaCalcula then
+      begin
+        mapaIDTotal := 0;
+        mapaChaveOR := 0;
+        mapaSemana := 0;
+        mapaSemanaValida := False;
+        for mapaLado := 1 to 2 do
+          mapaSemanaOrigem[mapaLado] := -1;
+      end;
+      if qualidadeCalcula then
+      begin
+        qualidadeATRAnteriorValido := False;
+        for qualidadeLado := 1 to 4 do
+          qualidadeRupturaOrigem[qualidadeLado] := -1;
       end;
       if idmCalcula or lqObservaIDMLocal then
       begin
@@ -2578,8 +2645,28 @@ begin
         smcATRDisponivel := False;
       end;
 
+      if mapaCalcula and (PeriodoRVOLMapa > 0) then
+      begin
+        mapaRVOLBarra := -1;
+        // A barra fechada está em [1]. A média termina na barra anterior a ela.
+        if (smcBarrasValidas > PeriodoRVOLMapa) and (Quantity[1] > 0) then
+        begin
+          mapaRVOLSoma := 0;
+          mapaRVOLLag := 2;
+          mapaRVOLJanelaValida := True;
+          while (mapaRVOLLag <= PeriodoRVOLMapa + 1) and mapaRVOLJanelaValida do
+          begin
+            mapaRVOLJanelaValida := Quantity[mapaRVOLLag] >= 0;
+            mapaRVOLSoma := mapaRVOLSoma + Quantity[mapaRVOLLag];
+            mapaRVOLLag := mapaRVOLLag + 1;
+          end;
+          if mapaRVOLJanelaValida and (mapaRVOLSoma > 0) then
+            mapaRVOLBarra := Quantity[1] / (mapaRVOLSoma / PeriodoRVOLMapa);
+        end;
+      end;
+
       // Processar a liquidez conhecida em t-1 antes da gestão do IDM de t.
-      if lqCalcula then
+      if lqCalcula or mapaCalcula then
       begin
         lqSessaoNova := False;
         lqSessaoTroca := False;
@@ -2635,13 +2722,95 @@ begin
             end;
           end;
         end;
+        if mapaCalcula then
+        begin
+          for mapaGrupo := 1 to 3 do
+          begin
+            mapaRenova[mapaGrupo] := False;
+            mapaPublica[mapaGrupo] := False;
+          end;
+          if lqSessaoValida then
+          begin
+            // Fechar o pregão antes de avaliar a semana do candle de publicação.
+            if lqSessaoDistancia < lqSessaoDuracao then
+            begin
+              if mapaSemana = 0 then
+              begin
+                mapaSemana := CalcDate(lqSessaoData, -Mod(DayOfWeek(lqSessaoData) + 6, 7));
+                mapaSemanaValida := lqSessaoData = mapaSemana;
+              end;
+              if not lqSessaoIntegra then
+                mapaSemanaValida := False;
+              if mapaORValido and lqSessaoIntegra and (lqSessaoProximo = MinutosOpeningRange) then
+              begin
+                mapaPublica[3] := True;
+                mapaRef[3] := lqSessaoChave;
+                for mapaLado := 1 to 2 do
+                begin
+                  mapaPreco[4 + mapaLado] := lqSessaoTicks[mapaLado];
+                  mapaOrigem[4 + mapaLado] := lqSessaoOrigem[mapaLado];
+                end;
+              end;
+            end;
+            if lqSessaoLacuna then
+              mapaSemanaValida := False;
+            mapaRenova[1] := lqSessaoTroca;
+            mapaPublica[1] := lqSessaoNova;
+            if lqSessaoNova then
+            begin
+              mapaRef[1] := lqSessaoChave;
+              for mapaLado := 1 to 2 do
+              begin
+                mapaPreco[mapaLado] := lqSessaoTicks[mapaLado];
+                mapaOrigem[mapaLado] := lqSessaoOrigem[mapaLado];
+                mapaExtremo := lqSessaoTicks[mapaLado];
+                if (mapaSemanaOrigem[mapaLado] < 0)
+                  or ((mapaLado = 1) and (mapaExtremo > mapaSemanaPreco[mapaLado]))
+                  or ((mapaLado = 2) and (mapaExtremo < mapaSemanaPreco[mapaLado])) then
+                begin
+                  mapaSemanaPreco[mapaLado] := mapaExtremo;
+                  mapaSemanaOrigem[mapaLado] := lqSessaoOrigem[mapaLado];
+                end;
+              end;
+            end;
+            mapaMinuto := Round((horaCandle - Mod(horaCandle, 100)) / 100) * 60 + Mod(horaCandle, 100);
+            mapaDistanciaSessao := Mod(mapaMinuto - lqSessaoInicioMin + 1440, 1440);
+            if mapaDistanciaSessao < lqSessaoDuracao then
+            begin
+              mapaProximaSessao := dataCandle;
+              if mapaMinuto < lqSessaoInicioMin then
+                mapaProximaSessao := CalcDate(mapaProximaSessao, -1);
+              mapaRenova[3] := mapaChaveOR <> mapaProximaSessao;
+              mapaChaveOR := mapaProximaSessao;
+              if mapaRenova[3] and (mapaRef[3] <> mapaProximaSessao) then
+                mapaPublica[3] := False;
+              mapaProximaSemana := CalcDate(mapaProximaSessao, -Mod(DayOfWeek(mapaProximaSessao) + 6, 7));
+              if mapaProximaSemana <> mapaSemana then
+              begin
+                mapaRenova[2] := True;
+                mapaPublica[2] := mapaSemanaValida and (mapaSemanaOrigem[1] >= 0)
+                  and (CalcDate(mapaProximaSemana, -7) = mapaSemana);
+                mapaRef[2] := mapaSemana;
+                for mapaLado := 1 to 2 do
+                begin
+                  mapaPreco[2 + mapaLado] := mapaSemanaPreco[mapaLado];
+                  mapaOrigem[2 + mapaLado] := mapaSemanaOrigem[mapaLado];
+                  mapaSemanaOrigem[mapaLado] := -1;
+                end;
+                mapaSemanaValida := (mapaProximaSessao = mapaProximaSemana)
+                  or ((mapaSemana <> 0) and (CalcDate(mapaProximaSemana, -7) = mapaSemana));
+                mapaSemana := mapaProximaSemana;
+              end;
+            end;
+          end;
+        end;
         if smcBarraValida then
         begin
           lqHighTicks := Round(High[1] / smcTick);
           lqLowTicks := Round(Low[1] / smcTick);
           lqRange := High[1] - Low[1];
         end;
-        for lqLado := 1 to lqUltimoLado do
+        for lqLado := 1 to mapaUltimoLado do
         begin
           lqDirecao := 1;
           lqExtremo := lqHighTicks;
@@ -2653,6 +2822,27 @@ begin
           lqBase := (lqLado - 1) * LQCapacidadeNiveis;
           for lqNivel := lqBase to lqBase + lqTotalNiveis[lqLado] - 1 do
           begin
+            if mapaCalcula and ((lqLado <= 2) or (lqLado >= 5)) and (lqEstado[lqNivel] = LQAtivo) then
+            begin
+              if smcBarraValida then
+              begin
+                mapaDentro := (lqLowTicks <= lqTicks[lqNivel] + FaixaProximidadeLQTicks)
+                  and (lqHighTicks >= lqTicks[lqNivel] - FaixaProximidadeLQTicks);
+                if mapaDentro then
+                begin
+                  if not mapaIntersecao[lqNivel] then
+                  begin
+                    mapaVisitas[lqNivel] := mapaVisitas[lqNivel] + 1;
+                    mapaPicoRVOL[lqNivel] := -1;
+                  end;
+                  if (PeriodoRVOLMapa > 0) and (mapaRVOLBarra > mapaPicoRVOL[lqNivel]) then
+                    mapaPicoRVOL[lqNivel] := mapaRVOLBarra;
+                  if Quantity[1] > 0 then
+                    mapaQuantidade[lqNivel] := mapaQuantidade[lqNivel] + Quantity[1];
+                end;
+                mapaIntersecao[lqNivel] := mapaDentro;
+              end;
+            end;
             if lqDesfecho[lqNivel] = LQAguardaRecuperacao then
             begin
               lqResultado := LQAguardaRecuperacao;
@@ -3173,6 +3363,14 @@ begin
           // Uma ruptura causal usa somente contexto disponivel antes da barra.
           if smcResultado = SMCQualificado then
           begin
+            if qualidadeCalcula then
+            begin
+              qualidadeRupturaOrigem[smcLado] := smcEventoNascimento[smcQuebra];
+              qualidadeRupturaRef[smcLado] := smcEventoRef[smcQuebra];
+              qualidadeRupturaTipo[smcLado] := 1 + 2 * smcEscala;
+              if smcEventoBrutoLo[smcQuebra] = -smcDirecao then
+                qualidadeRupturaTipo[smcLado] := qualidadeRupturaTipo[smcLado] + 1;
+            end;
             if vwapCalcula and MostrarVWAPBOS and (smcEscala = 1)
               and (smcEventoBrutoLo[smcQuebra] <> -smcDirecao) then
               vwapNovaOrigem[1] := Max(vwapNovaOrigem[1], smcEventoNascimento[smcQuebra]);
@@ -3600,6 +3798,44 @@ begin
           vwapNovaOrigem[3] := smcHistOrigem[vwapPivoSwing];
       end;
 
+      if qualidadeCalcula and smcBarraValida then
+        for qualidadeFaixa := 9 to 14 do
+        begin
+          qualidadeBase := SMCBaseHistorico + (qualidadeFaixa - 1) * SMCCapacidade;
+          qualidadeFimFaixa := qualidadeBase + smcUsados[qualidadeFaixa] - 1;
+          for qualidadeSlot := qualidadeBase to qualidadeFimFaixa do
+            if (smcEventoEstado[qualidadeSlot] = SMCAtivo)
+              and (qualidadeAtivacao[qualidadeSlot] = smcEventoNascimento[qualidadeSlot]) then
+            begin
+              qualidadeProfundidade := Min(smcEventoLo[qualidadeSlot], smcEventoHi[qualidadeSlot]);
+              qualidadeSoma := Max(smcEventoLo[qualidadeSlot], smcEventoHi[qualidadeSlot]);
+              qualidadeDentro := (High[1] >= qualidadeProfundidade) and (Low[1] <= qualidadeSoma);
+              if qualidadeDentro then
+              begin
+                if not qualidadeContato[qualidadeSlot] then
+                  qualidadeVisitas[qualidadeSlot] := qualidadeVisitas[qualidadeSlot] + 1;
+                if qualidadeSoma > qualidadeProfundidade then
+                begin
+                  if Mod(qualidadeFaixa, 2) = 1 then
+                    qualidadeMedida := Round(100 * (qualidadeSoma - Low[1]) / (qualidadeSoma - qualidadeProfundidade))
+                  else
+                    qualidadeMedida := Round(100 * (High[1] - qualidadeProfundidade) / (qualidadeSoma - qualidadeProfundidade));
+                  qualidadeMitigacao[qualidadeSlot] := Max(qualidadeMitigacao[qualidadeSlot], Min(100, qualidadeMedida));
+                  if ((Mod(qualidadeFaixa, 2) = 1) and (Low[1] < qualidadeSoma))
+                    or ((Mod(qualidadeFaixa, 2) = 0) and (High[1] > qualidadeProfundidade)) then
+                    if not qualidadeMitigouNaVisita[qualidadeSlot] then
+                    begin
+                      qualidadeMitigacoes[qualidadeSlot] := qualidadeMitigacoes[qualidadeSlot] + 1;
+                      qualidadeMitigouNaVisita[qualidadeSlot] := True;
+                    end;
+                end;
+              end
+              else
+                qualidadeMitigouNaVisita[qualidadeSlot] := False;
+              qualidadeContato[qualidadeSlot] := qualidadeDentro;
+            end;
+        end;
+
       // Particoes por familia, escala e lado. A identidade de um OB/FVG e
       // preservada na saida; o lote tambem guarda o fato de remocao de t.
       smcLotes[smcQuadro] := smcUltimo - smcPrimeiro + 1;
@@ -3710,6 +3946,94 @@ begin
               smcEventoATR[smcDestino] := smcEventoATR[smcIndice];
               smcEventoATRValido[smcDestino] := smcEventoATRValido[smcIndice];
               smcEventoDadosValidos[smcDestino] := smcEventoDadosValidos[smcIndice];
+              if qualidadeCalcula and (smcFaixa >= 9) and (smcFaixa <= 14) then
+              begin
+                qualidadeAtivacao[smcDestino] := -1;
+                if (smcEventoEstado[smcIndice] = SMCAtivo) and smcEventoDadosValidos[smcIndice] then
+                begin
+                  qualidadeAtivacao[smcDestino] := smcBarra;
+                  qualidadeVisitas[smcDestino] := 0;
+                  qualidadeMitigacoes[smcDestino] := 0;
+                  qualidadeContato[smcDestino] := False;
+                  qualidadeMitigouNaVisita[smcDestino] := False;
+                  qualidadeMitigacao[smcDestino] := 0;
+                  qualidadeDisp[smcDestino] := -1;
+                  qualidadeCorpo[smcDestino] := -1;
+                  qualidadeVolume[smcDestino] := -1;
+                  qualidadeLarguraATR[smcDestino] := -1;
+                  qualidadeImpacto[smcDestino] := 0;
+                  qualidadeContexto[smcDestino] := -1;
+                  qualidadeLag := 1;
+                  qualidadeATRImpulso := 0;
+                  if smcFaixa >= 13 then
+                  begin
+                    qualidadeLag := 2;
+                    if qualidadeATRAnteriorValido then
+                      qualidadeATRImpulso := qualidadeATRAnterior;
+                  end
+                  else if idmATRAnteriorValido then
+                    qualidadeATRImpulso := idmATRAnterior;
+                  if (CurrentBar >= qualidadeLag) and (smcBarrasValidas >= qualidadeLag) then
+                  begin
+                    qualidadeProfundidade := Abs(Close[qualidadeLag] - Open[qualidadeLag]);
+                    qualidadeSoma := High[qualidadeLag] - Low[qualidadeLag];
+                    if qualidadeSoma > 0 then
+                      qualidadeCorpo[smcDestino] := qualidadeProfundidade / qualidadeSoma;
+                    if qualidadeATRImpulso > 0 then
+                    begin
+                      qualidadeDisp[smcDestino] := qualidadeProfundidade / qualidadeATRImpulso;
+                      if smcFaixa >= 13 then
+                        qualidadeLarguraATR[smcDestino] := Abs(smcEventoHi[smcIndice] - smcEventoLo[smcIndice]) / qualidadeATRImpulso;
+                    end;
+                    if (smcBarrasValidas >= qualidadeLag + 20) and (Quantity[qualidadeLag] > 0) then
+                    begin
+                      qualidadeSoma := 0;
+                      for qualidadeMedida := qualidadeLag + 1 to qualidadeLag + 20 do
+                        qualidadeSoma := qualidadeSoma + Max(0, Quantity[qualidadeMedida]);
+                      if qualidadeSoma > 0 then
+                        qualidadeVolume[smcDestino] := 20 * Quantity[qualidadeLag] / qualidadeSoma;
+                    end;
+                  end;
+                  if smcFaixa < 13 then
+                  begin
+                    qualidadeLado := smcFaixa - 8;
+                    if (qualidadeRupturaOrigem[qualidadeLado] = smcBarra)
+                      and (qualidadeRupturaRef[qualidadeLado] = smcEventoRef[smcIndice]) then
+                      qualidadeImpacto[smcDestino] := qualidadeRupturaTipo[qualidadeLado];
+                  end
+                  else
+                    for qualidadeLado := 1 to 4 do
+                      if (Mod(qualidadeLado, 2) = Mod(smcFaixa, 2))
+                        and (qualidadeRupturaOrigem[qualidadeLado] >= smcBarra - 1)
+                        and (qualidadeRupturaOrigem[qualidadeLado] >= 0) then
+                        qualidadeImpacto[smcDestino] := qualidadeRupturaTipo[qualidadeLado];
+                  if lqPublico then
+                  begin
+                    qualidadeLado := 1 + Mod(smcFaixa, 2);
+                    qualidadeBase := (qualidadeLado - 1) * LQCapacidadeNiveis;
+                    qualidadeCaptura := -1;
+                    qualidadeInicioCaptura := smcEventoOrigem[smcIndice];
+                    if smcFaixa >= 13 then
+                      qualidadeInicioCaptura := smcEventoRef[smcIndice];
+                    qualidadeContexto[smcDestino] := 0;
+                    for qualidadeSlot := qualidadeBase to qualidadeBase + lqTotalNiveis[qualidadeLado] - 1 do
+                      if (lqEstado[qualidadeSlot] <> LQLivre)
+                        and ((lqEstado[qualidadeSlot] = LQGrab) or (lqDesfecho[qualidadeSlot] = LQSweep)
+                        or (lqDesfecho[qualidadeSlot] = LQStopHunt))
+                        and (lqFim[qualidadeSlot] >= qualidadeInicioCaptura)
+                        and (lqFim[qualidadeSlot] <= CurrentBar - qualidadeLag) then
+                      begin
+                        if qualidadeCaptura < 0 then
+                          qualidadeCaptura := qualidadeSlot
+                        else if (lqFim[qualidadeSlot] > lqFim[qualidadeCaptura])
+                          or ((lqFim[qualidadeSlot] = lqFim[qualidadeCaptura]) and (lqID[qualidadeSlot] > lqID[qualidadeCaptura])) then
+                          qualidadeCaptura := qualidadeSlot;
+                      end;
+                    if qualidadeCaptura >= 0 then
+                      qualidadeContexto[smcDestino] := lqID[qualidadeCaptura];
+                  end;
+                end;
+              end;
           end
           else
           begin
@@ -4222,7 +4546,8 @@ begin
                       begin
                         if lqFonteTomada[lqFonte] then
                         begin
-                          flipLQFonteCompativel := flipLQFonteCompativel or (lqFonteTipo[lqFonte] >= LQInducement)
+                          flipLQFonteCompativel := flipLQFonteCompativel or (lqFonteTipo[lqFonte] = LQInducement)
+                            or (lqFonteTipo[lqFonte] = LQPoolEQ) or (lqFonteTipo[lqFonte] = LQSessaoAnterior)
                             or ((flipQualLado <= 2) and (lqFonteTipo[lqFonte] = LQPivoInterno))
                             or ((flipQualLado > 2) and (lqFonteTipo[lqFonte] = LQPivoSwing));
                           flipLQFonteIDM := flipLQFonteIDM or (lqFonteTipo[lqFonte] = LQInducement)
@@ -6538,9 +6863,9 @@ begin
             end;
         end;
 
-      if lqCalcula and smcBarraValida then
+      if (lqCalcula and smcBarraValida) or (mapaCalcula and (smcTick > 0)) then
       begin
-        if idmCalcula then
+        if idmCalcula and smcBarraValida then
           for idmParticao := 1 to IDMParticoes do
           begin
             lqLado := 2 - Mod(idmParticao - 1, 2);
@@ -6555,7 +6880,8 @@ begin
                     idmCapturaLQ[idmSlot] := lqID[lqNivel];
           end;
         // A remoção por contexto é posterior à tomada física do mesmo candle.
-        for lqLado := 1 to 2 do
+        for lqLado := 1 to mapaUltimoLado do
+          if ((lqLado <= 2) and smcBarraValida) or (lqLado >= 5) then
         begin
           lqBase := (lqLado - 1) * LQCapacidadeNiveis;
           for lqNivel := lqBase to lqBase + lqTotalNiveis[lqLado] - 1 do
@@ -6575,6 +6901,9 @@ begin
                   end;
                   if lqSessaoTroca and (lqFonteTipo[lqFonte] = LQSessaoAnterior) then
                     lqFonteFim[lqFonte] := smcBarra;
+                  if lqLado >= 5 then
+                    if mapaRenova[lqFonteTipo[lqFonte] - LQDiaAnterior + 1] then
+                      lqFonteFim[lqFonte] := smcBarra;
                   if lqFonteFim[lqFonte] < 0 then
                     lqFontesValidas := lqFontesValidas + 1;
                 end;
@@ -6591,28 +6920,45 @@ begin
         end;
 
         // Fontes entram pelo mesmo registro, após o monitoramento dos níveis anteriores.
-        for lqGrupoFonte := -2 to IDMParticoes do
+        for lqGrupoFonte := -3 to IDMParticoes do
         begin
           lqQtdEntradas := 0;
-          if lqGrupoFonte = -2 then
+          if lqGrupoFonte = -3 then
+          begin
+            if mapaCalcula then
+              lqQtdEntradas := 6;
+          end
+          else if lqGrupoFonte = -2 then
           begin
           if lqPublico and FonteEQH_EQL then
               lqQtdEntradas := smcLotes[smcQuadro];
           end
           else if lqGrupoFonte = -1 then
           begin
-            if lqSessaoNova then
+            if lqPublico and FonteSessaoAnterior and lqSessaoNova then
               lqQtdEntradas := 2;
           end
           else if lqGrupoFonte = 0 then
             lqQtdEntradas := 4
           else if lqPublico and FonteIDM and idmCalcula and ((lqGrupoFonte < 3) or (lqGrupoFonte > 4)) then
             lqQtdEntradas := idmUsados[lqGrupoFonte];
+          if (lqGrupoFonte > -3) and not smcBarraValida then
+            lqQtdEntradas := 0;
           for lqEntrada := 1 to lqQtdEntradas do
           begin
             lqElegivel := False;
             lqIDMSlot := -1;
-            if lqGrupoFonte = -2 then
+            if lqGrupoFonte = -3 then
+            begin
+              mapaGrupo := 1 + Round((lqEntrada - 1 - Mod(lqEntrada - 1, 2)) / 2);
+              lqLado := 5 + Mod(lqEntrada - 1, 2);
+              lqOrigem := mapaOrigem[lqEntrada];
+              lqPrecoTicks := mapaPreco[lqEntrada];
+              lqRef := mapaRef[mapaGrupo];
+              lqTipo := LQDiaAnterior + mapaGrupo - 1;
+              lqElegivel := mapaPublica[mapaGrupo];
+            end
+            else if lqGrupoFonte = -2 then
             begin
               lqCandleEQ := smcPrimeiro + lqEntrada - 1;
               if (smcEventoFaixa[lqCandleEQ] = 15) or (smcEventoFaixa[lqCandleEQ] = 16) then
@@ -6688,13 +7034,14 @@ begin
               if Mod(lqLado, 2) = 0 then
                 lqDirecao := -1;
               lqJanela := smcBarra - lqOrigem;
-              lqElegivel := (lqOrigem >= 0) and (lqJanela >= 0) and (smcBarrasValidas > lqJanela);
+              lqElegivel := (lqOrigem >= 0) and (lqJanela >= 0)
+                and ((lqLado >= 5) or (smcBarrasValidas > lqJanela));
               lqResultado := LQDadosInvalidos;
               if lqElegivel then
               begin
                 lqResultado := LQFonteConsumida;
                 lqInc := 1;
-                while lqElegivel and (lqTipo <> LQSessaoAnterior) and (lqInc <= lqJanela) do
+                while lqElegivel and (lqLado <= 4) and (lqTipo <> LQSessaoAnterior) and (lqInc <= lqJanela) do
                 begin
                   lqExtremo := Round(High[lqInc] / smcTick);
                   if lqDirecao = -1 then
@@ -6791,10 +7138,22 @@ begin
                       lqIDTotal := lqIDTotal + 1;
                       lqID[lqSlot] := lqIDTotal;
                     end
-                    else
+                    else if lqLado <= 4 then
                     begin
                       lqIDLadoBB := lqIDLadoBB + 1;
                       lqID[lqSlot] := 1000000000 + lqIDLadoBB;
+                    end
+                    else
+                    begin
+                      mapaIDTotal := mapaIDTotal + 1;
+                      lqID[lqSlot] := 2000000000 + mapaIDTotal;
+                    end;
+                    if mapaCalcula then
+                    begin
+                      mapaVisitas[lqSlot] := 0;
+                      mapaIntersecao[lqSlot] := False;
+                      mapaQuantidade[lqSlot] := 0;
+                      mapaPicoRVOL[lqSlot] := -1;
                     end;
                     lqEstado[lqSlot] := LQAtivo;
                     lqOrigemNivel[lqSlot] := lqOrigem;
@@ -6972,6 +7331,11 @@ begin
               vwapValorBase[vwapTipo] := vwapValorAcumulado[vwapLag];
             end;
           end;
+      if qualidadeCalcula then
+      begin
+        qualidadeATRAnterior := idmATRAnterior;
+        qualidadeATRAnteriorValido := idmATRAnteriorValido and smcBarraValida;
+      end;
       smcTemAnterior := smcBarraValida;
     end;
   end;
@@ -7884,6 +8248,326 @@ begin
   end;
 
   // Cada posição visual tem uma chamada fixa, como no desenho do IDM.
+  if mapaCalcula and LastBarOnChart and (CurrentBar > 0)
+    and (smcOrigemPublicada = CurrentBar - 1) and (smcTick > 0) then
+  begin
+    for mapaPosVisual := 1 to 10 do
+      mapaVisual[mapaPosVisual] := -1;
+    mapaFechamento := Round(Close / smcTick);
+    mapaTopoSwing := 0;
+    mapaFundoSwing := 0;
+    if smcHistTotal[1] >= 2 then
+    begin
+      mapaPos := SMCHistPivos + Mod(smcHistInicio[1] + smcHistTotal[1] - 1, SMCHistPivos);
+      mapaPar := SMCHistPivos + Mod(smcHistInicio[1] + smcHistTotal[1] - 2, SMCHistPivos);
+      if smcHistLado[mapaPos] < 0 then
+      begin
+        mapaSlot := mapaPos;
+        mapaPos := mapaPar;
+        mapaPar := mapaSlot;
+      end;
+      if (smcHistLado[mapaPos] = 1) and (smcHistLado[mapaPar] = -1) then
+      begin
+        mapaTopoSwing := Round(smcHistPreco[mapaPos] / smcTick);
+        mapaFundoSwing := Round(smcHistPreco[mapaPar] / smcTick);
+      end;
+    end;
+
+    for lqLado := 1 to 6 do
+      if (lqLado <= 2) or (lqLado >= 5) then
+      begin
+        mapaLado := 1 + Mod(lqLado - 1, 2);
+        lqBase := (lqLado - 1) * LQCapacidadeNiveis;
+        for mapaSlot := lqBase to lqBase + lqTotalNiveis[lqLado] - 1 do
+          if lqEstado[mapaSlot] = LQAtivo then
+          begin
+            mapaDist := lqTicks[mapaSlot] - mapaFechamento;
+            if ((mapaLado = 1) and (mapaDist > 0)) or ((mapaLado = 2) and (mapaDist < 0)) then
+            begin
+              mapaCandidato := mapaVisual[mapaLado];
+              if mapaCandidato < 0 then
+                mapaVisual[mapaLado] := mapaSlot
+              else if Abs(mapaDist) < Abs(lqTicks[mapaCandidato] - mapaFechamento) then
+                mapaVisual[mapaLado] := mapaSlot;
+            end;
+            if lqLado >= 5 then
+            begin
+              lqFonte := lqPrimeiraFonte[mapaSlot];
+              while lqFonte >= 0 do
+              begin
+                if lqFonteFim[lqFonte] < 0 then
+                begin
+                  mapaPos := 4 + 2 * (lqFonteTipo[lqFonte] - LQDiaAnterior) + mapaLado;
+                  mapaVisual[mapaPos] := mapaSlot;
+                end;
+                lqFonte := lqFonteProxima[lqFonte];
+              end;
+            end;
+          end
+          else if lqEstado[mapaSlot] <> LQLivre then
+          begin
+            mapaCandidato := mapaVisual[2 + mapaLado];
+            mapaMomento := Max(lqFim[mapaSlot], lqBarraDesfecho[mapaSlot]);
+            if mapaCandidato < 0 then
+              mapaVisual[2 + mapaLado] := mapaSlot
+            else
+            begin
+              mapaOutroMomento := Max(lqFim[mapaCandidato], lqBarraDesfecho[mapaCandidato]);
+              if mapaMomento > mapaOutroMomento then
+                mapaVisual[2 + mapaLado] := mapaSlot;
+            end;
+          end;
+      end;
+
+    for mapaPosVisual := 1 to 10 do
+    begin
+      mapaSlot := mapaVisual[mapaPosVisual];
+      if (mapaSlot >= 0) and (mapaPosVisual > 4) then
+        for mapaPos := 1 to mapaPosVisual - 1 do
+        begin
+          mapaPar := mapaVisual[mapaPos];
+          if (mapaSlot >= 0) and (mapaPar >= 0) and (mapaPos <> 3) and (mapaPos <> 4) then
+            if (lqTicks[mapaPar] = lqTicks[mapaSlot]) and (Mod(mapaPos, 2) = Mod(mapaPosVisual, 2)) then
+              mapaSlot := -1;
+        end;
+      if mapaSlot >= 0 then
+      begin
+        mapaLado := 2 - Mod(mapaPosVisual, 2);
+        mapaRotulo := "LQ BSL";
+        mapaCor := clRed;
+        if mapaLado = 2 then
+        begin
+          mapaRotulo := "LQ SSL";
+          mapaCor := clGreen;
+        end;
+        if mapaPosVisual <= 2 then
+          mapaRotulo := mapaRotulo + " DOL";
+        for mapaPos := 1 to 8 do
+          mapaTemFonte[mapaPos] := False;
+        for lqLado := mapaLado to mapaLado + 4 do
+          if (lqLado = mapaLado) or (lqLado = mapaLado + 4) then
+          begin
+            lqBase := (lqLado - 1) * LQCapacidadeNiveis;
+            for mapaPar := lqBase to lqBase + lqTotalNiveis[lqLado] - 1 do
+              if (mapaPar = mapaSlot) or ((lqEstado[mapaSlot] = LQAtivo)
+                and (lqEstado[mapaPar] = LQAtivo) and (lqTicks[mapaPar] = lqTicks[mapaSlot])) then
+              begin
+                lqFonte := lqPrimeiraFonte[mapaPar];
+                while lqFonte >= 0 do
+                begin
+                  if (lqFonteFim[lqFonte] < 0) or (lqFonteFim[lqFonte] = lqFim[mapaSlot]) then
+                    mapaTemFonte[lqFonteTipo[lqFonte]] := True;
+                  lqFonte := lqFonteProxima[lqFonte];
+                end;
+              end;
+          end;
+        if mapaTemFonte[LQPivoInterno] then
+          mapaRotulo := mapaRotulo + " Pivo interno";
+        if mapaTemFonte[LQPivoSwing] then
+          mapaRotulo := mapaRotulo + " Swing";
+        if mapaTemFonte[LQInducement] then
+          mapaRotulo := mapaRotulo + " IDM";
+        if mapaTemFonte[LQPoolEQ] then
+        begin
+          if mapaLado = 1 then
+            mapaRotulo := mapaRotulo + " EQH"
+          else
+            mapaRotulo := mapaRotulo + " EQL";
+        end;
+        if mapaTemFonte[LQSessaoAnterior] then
+          mapaRotulo := mapaRotulo + " Sessao";
+        if mapaLado = 1 then
+        begin
+          if mapaTemFonte[LQDiaAnterior] then
+            mapaRotulo := mapaRotulo + " PDH";
+          if mapaTemFonte[LQSemanaAnterior] then
+            mapaRotulo := mapaRotulo + " PWH";
+          if mapaTemFonte[LQAbertura] then
+            mapaRotulo := mapaRotulo + " ORH";
+        end
+        else
+        begin
+          if mapaTemFonte[LQDiaAnterior] then
+            mapaRotulo := mapaRotulo + " PDL";
+          if mapaTemFonte[LQSemanaAnterior] then
+            mapaRotulo := mapaRotulo + " PWL";
+          if mapaTemFonte[LQAbertura] then
+            mapaRotulo := mapaRotulo + " ORL";
+        end;
+        if mapaTopoSwing > mapaFundoSwing then
+        begin
+          if (lqTicks[mapaSlot] > mapaFundoSwing) and (lqTicks[mapaSlot] < mapaTopoSwing) then
+            mapaRotulo := mapaRotulo + " | interna"
+          else
+            mapaRotulo := mapaRotulo + " | externa";
+        end
+        else
+          mapaRotulo := mapaRotulo + " | sem range";
+        mapaFimDia := dataCandle;
+        mapaFimHora := horaCandle;
+        if lqEstado[mapaSlot] = LQAtivo then
+        begin
+          if mapaVisitas[mapaSlot] = 0 then
+            mapaRotulo := mapaRotulo + " | intacta"
+          else
+            mapaRotulo := mapaRotulo + " | testada";
+        end
+        else if lqDesfecho[mapaSlot] = LQAguardaRecuperacao then
+          mapaRotulo := mapaRotulo + " | pendente"
+        else
+        begin
+          mapaFimDia := lqDiaFim[mapaSlot];
+          mapaFimHora := lqHoraFim[mapaSlot];
+          if lqBarraDesfecho[mapaSlot] >= 0 then
+          begin
+            mapaFimDia := lqDiaDesfecho[mapaSlot];
+            mapaFimHora := lqHoraDesfecho[mapaSlot];
+          end;
+          if lqEstado[mapaSlot] = LQGrab then
+            mapaRotulo := mapaRotulo + " | varrida LG"
+          else if lqDesfecho[mapaSlot] = LQSweep then
+            mapaRotulo := mapaRotulo + " | varrida SW"
+          else if lqDesfecho[mapaSlot] = LQStopHunt then
+            mapaRotulo := mapaRotulo + " | varrida SH"
+          else
+            mapaRotulo := mapaRotulo + " | invalidada";
+        end;
+        mapaRotulo := mapaRotulo + " | " + FloatToString(Abs(lqTicks[mapaSlot] - mapaFechamento), 0)
+          + "t | " + FloatToString(smcBarra - lqOrigemNivel[mapaSlot], 0) + "b | "
+          + FloatToString(mapaVisitas[mapaSlot], 0) + " visitas | Qtd aprox "
+          + FloatToString(mapaQuantidade[mapaSlot], 0);
+        if (PeriodoRVOLMapa > 0) and (mapaVisitas[mapaSlot] > 0) then
+        begin
+          if mapaPicoRVOL[mapaSlot] >= 0 then
+            mapaRotulo := mapaRotulo + " | RVOL " + FloatToString(mapaPicoRVOL[mapaSlot], 2) + "x"
+          else
+            mapaRotulo := mapaRotulo + " | RVOL N/D";
+        end;
+        if mapaPosVisual = 1 then
+          LineSegment(lqTicks[mapaSlot] * smcTick, lqTicks[mapaSlot] * smcTick, lqDia[mapaSlot], mapaFimDia,
+            False, mapaRotulo, mapaCor, 1, 2, 8, 1, lqHora[mapaSlot], mapaFimHora)
+        else if mapaPosVisual = 2 then
+          LineSegment(lqTicks[mapaSlot] * smcTick, lqTicks[mapaSlot] * smcTick, lqDia[mapaSlot], mapaFimDia,
+            False, mapaRotulo, mapaCor, 1, 2, 8, 1, lqHora[mapaSlot], mapaFimHora)
+        else if mapaPosVisual = 3 then
+          LineSegment(lqTicks[mapaSlot] * smcTick, lqTicks[mapaSlot] * smcTick, lqDia[mapaSlot], mapaFimDia,
+            False, mapaRotulo, mapaCor, 1, 2, 8, 1, lqHora[mapaSlot], mapaFimHora)
+        else if mapaPosVisual = 4 then
+          LineSegment(lqTicks[mapaSlot] * smcTick, lqTicks[mapaSlot] * smcTick, lqDia[mapaSlot], mapaFimDia,
+            False, mapaRotulo, mapaCor, 1, 2, 8, 1, lqHora[mapaSlot], mapaFimHora)
+        else if mapaPosVisual = 5 then
+          LineSegment(lqTicks[mapaSlot] * smcTick, lqTicks[mapaSlot] * smcTick, lqDia[mapaSlot], mapaFimDia,
+            False, mapaRotulo, mapaCor, 1, 2, 8, 1, lqHora[mapaSlot], mapaFimHora)
+        else if mapaPosVisual = 6 then
+          LineSegment(lqTicks[mapaSlot] * smcTick, lqTicks[mapaSlot] * smcTick, lqDia[mapaSlot], mapaFimDia,
+            False, mapaRotulo, mapaCor, 1, 2, 8, 1, lqHora[mapaSlot], mapaFimHora)
+        else if mapaPosVisual = 7 then
+          LineSegment(lqTicks[mapaSlot] * smcTick, lqTicks[mapaSlot] * smcTick, lqDia[mapaSlot], mapaFimDia,
+            False, mapaRotulo, mapaCor, 1, 2, 8, 1, lqHora[mapaSlot], mapaFimHora)
+        else if mapaPosVisual = 8 then
+          LineSegment(lqTicks[mapaSlot] * smcTick, lqTicks[mapaSlot] * smcTick, lqDia[mapaSlot], mapaFimDia,
+            False, mapaRotulo, mapaCor, 1, 2, 8, 1, lqHora[mapaSlot], mapaFimHora)
+        else if mapaPosVisual = 9 then
+          LineSegment(lqTicks[mapaSlot] * smcTick, lqTicks[mapaSlot] * smcTick, lqDia[mapaSlot], mapaFimDia,
+            False, mapaRotulo, mapaCor, 1, 2, 8, 1, lqHora[mapaSlot], mapaFimHora)
+        else if mapaPosVisual = 10 then
+          LineSegment(lqTicks[mapaSlot] * smcTick, lqTicks[mapaSlot] * smcTick, lqDia[mapaSlot], mapaFimDia,
+            False, mapaRotulo, mapaCor, 1, 2, 8, 1, lqHora[mapaSlot], mapaFimHora);
+      end;
+    end;
+  end;
+
+  if qualidadeCalcula and LastBarOnChart and (CurrentBar > 0)
+    and (smcOrigemPublicada = CurrentBar - 1) and (smcTick > 0) then
+    for qualidadeGrupo := 1 to 2 do
+    begin
+      qualidadeVisivel := -1;
+      qualidadeFaixa := 9;
+      if qualidadeGrupo = 2 then
+        qualidadeFaixa := 13;
+      qualidadeFimFaixa := 13;
+      if qualidadeGrupo = 2 then
+        qualidadeFimFaixa := 15;
+      for qualidadeLado := qualidadeFaixa to qualidadeFimFaixa - 1 do
+      begin
+        qualidadeBase := SMCBaseHistorico + (qualidadeLado - 1) * SMCCapacidade;
+        for qualidadeSlot := qualidadeBase to qualidadeBase + smcUsados[qualidadeLado] - 1 do
+          if (smcEventoEstado[qualidadeSlot] = SMCAtivo)
+            and (qualidadeAtivacao[qualidadeSlot] = smcEventoNascimento[qualidadeSlot]) then
+          begin
+            if qualidadeVisivel < 0 then
+              qualidadeVisivel := qualidadeSlot
+            else if qualidadeAtivacao[qualidadeSlot] > qualidadeAtivacao[qualidadeVisivel] then
+              qualidadeVisivel := qualidadeSlot;
+          end;
+      end;
+      if qualidadeVisivel >= 0 then
+      begin
+        qualidadeSlot := qualidadeVisivel;
+        qualidadeRotulo := "Qualidade OB";
+        qualidadeCor := clAqua;
+        if qualidadeGrupo = 2 then
+        begin
+          qualidadeRotulo := "Qualidade FVG";
+          qualidadeCor := clYellow;
+        end;
+        if Mod(smcEventoFaixa[qualidadeSlot], 2) = 1 then
+          qualidadeRotulo := qualidadeRotulo + " alta"
+        else
+          qualidadeRotulo := qualidadeRotulo + " baixa";
+        if qualidadeDisp[qualidadeSlot] >= 0 then
+          qualidadeRotulo := qualidadeRotulo + " | Disp " + FloatToString(qualidadeDisp[qualidadeSlot], 2) + " ATR"
+        else
+          qualidadeRotulo := qualidadeRotulo + " | Disp N/D";
+        if qualidadeCorpo[qualidadeSlot] >= 0 then
+          qualidadeRotulo := qualidadeRotulo + " | Corpo " + FloatToString(100 * qualidadeCorpo[qualidadeSlot], 0) + "%"
+        else
+          qualidadeRotulo := qualidadeRotulo + " | Corpo N/D";
+        if qualidadeVolume[qualidadeSlot] >= 0 then
+          qualidadeRotulo := qualidadeRotulo + " | Vol " + FloatToString(qualidadeVolume[qualidadeSlot], 2) + "x"
+        else
+          qualidadeRotulo := qualidadeRotulo + " | Vol N/D";
+        if qualidadeGrupo = 2 then
+        begin
+          qualidadeRotulo := qualidadeRotulo + " | Gap "
+            + FloatToString(Abs(smcEventoHi[qualidadeSlot] - smcEventoLo[qualidadeSlot]) / smcTick, 0) + "t";
+          if qualidadeLarguraATR[qualidadeSlot] >= 0 then
+            qualidadeRotulo := qualidadeRotulo + " / " + FloatToString(qualidadeLarguraATR[qualidadeSlot], 2) + " ATR";
+        end;
+        qualidadeEstrutura := qualidadeImpacto[qualidadeSlot];
+        if qualidadeEstrutura > 0 then
+        begin
+          if Mod(qualidadeEstrutura, 2) = 1 then
+            qualidadeRotulo := qualidadeRotulo + " | BOS"
+          else
+            qualidadeRotulo := qualidadeRotulo + " | CHoCH";
+          if qualidadeEstrutura > 2 then
+            qualidadeRotulo := qualidadeRotulo + " swing"
+          else
+            qualidadeRotulo := qualidadeRotulo + " interno";
+        end
+        else
+          qualidadeRotulo := qualidadeRotulo + " | sem quebra associada";
+        if qualidadeContexto[qualidadeSlot] > 0 then
+          qualidadeRotulo := qualidadeRotulo + " | LQ #" + FloatToString(qualidadeContexto[qualidadeSlot], 0)
+        else if qualidadeContexto[qualidadeSlot] = 0 then
+          qualidadeRotulo := qualidadeRotulo + " | sem captura"
+        else
+          qualidadeRotulo := qualidadeRotulo + " | LQ N/D";
+        qualidadeRotulo := qualidadeRotulo + " | " + FloatToString(smcBarra - qualidadeAtivacao[qualidadeSlot], 0)
+          + "b | " + FloatToString(qualidadeVisitas[qualidadeSlot], 0) + " visitas | "
+          + FloatToString(qualidadeMitigacoes[qualidadeSlot], 0) + " mitigacoes | "
+          + FloatToString(qualidadeMitigacao[qualidadeSlot], 0) + "% mitig.";
+        qualidadeSoma := (smcEventoHi[qualidadeSlot] + smcEventoLo[qualidadeSlot]) / 2;
+        if qualidadeGrupo = 1 then
+          LineSegment(qualidadeSoma, qualidadeSoma, smcEventoData[qualidadeSlot], dataCandle,
+            False, qualidadeRotulo, qualidadeCor, 1, 2, 8, 1, smcEventoHora[qualidadeSlot], horaCandle)
+        else
+          LineSegment(qualidadeSoma, qualidadeSoma, smcEventoData[qualidadeSlot], dataCandle,
+            False, qualidadeRotulo, qualidadeCor, 1, 2, 8, 1, smcEventoHora[qualidadeSlot], horaCandle);
+      end;
+    end;
+
   if lqCalcula and HabilitarCapturasLiquidez and (ModoFaixaOB = 0) and LastBarOnChart and (CurrentBar > 0)
     and (smcOrigemPublicada = CurrentBar - 1) and (MostrarNiveisLiquidez
       or (MostrarCapturasLiquidez and (MostrarLinhaCaptura or MostrarRotuloLQ))) then

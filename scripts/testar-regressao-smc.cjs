@@ -32,6 +32,7 @@ const acceptedBreakerSource = execFileSync('git', ['show', `d8cf9f7:${path}`], {
 const acceptedStructuralBBSource = execFileSync('git', ['show', `b214fd3:${path}`], { cwd: root });
 const acceptedManagedBBSource = execFileSync('git', ['show', `86d7cf7:${path}`], { cwd: root });
 const preAbsorptionSource = execFileSync('git', ['show', `219533cb97401ef59ecd315b486c61328a561c89:${path}`], { cwd: root });
+const beforeMapAndQualitySource = execFileSync('git', ['show', `6a34eb8:${path}`], { cwd: root });
 const candidate = readFileSync(join(root, path));
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -209,8 +210,12 @@ function defaultValue(type) {
   return type === 'boolean' ? false : 0;
 }
 
+function ntslDate(date) {
+  return new Date(Date.UTC(1900 + Math.trunc(date / 10000), Math.trunc(date / 100) % 100 - 1, date % 100));
+}
+
 function calcDate(date, days) {
-  const value = new Date(Date.UTC(1900 + Math.trunc(date / 10000), Math.trunc(date / 100) % 100 - 1, date % 100));
+  const value = ntslDate(date);
   value.setUTCDate(value.getUTCDate() + days);
   return (value.getUTCFullYear() - 1900) * 10000 + (value.getUTCMonth() + 1) * 100 + value.getUTCDate();
 }
@@ -271,6 +276,7 @@ function runtime(program, bars, overrides = {}, tick = 1) {
       if (name === 'round') return Math.sign(args[0]) * Math.round(Math.abs(args[0]));
       if (name === 'floattostring') return args[0].toFixed(args[1]);
       if (name === 'calcdate') return calcDate(...args);
+      if (name === 'dayofweek') return ntslDate(args[0]).getUTCDay();
       if (name === 'rgb') return args[0] + 256 * args[1] + 65536 * args[2];
       if (name === 'highest' || name === 'lowest') {
         const [field, count] = args;
@@ -306,6 +312,7 @@ const acceptedAdvancedLiquidity = compile(acceptedAdvancedLiquiditySource);
 const acceptedBreaker = compile(acceptedBreakerSource);
 const acceptedStructuralBB = compile(acceptedStructuralBBSource);
 const acceptedManagedBB = compile(acceptedManagedBBSource);
+const beforeMapAndQuality = compile(beforeMapAndQualitySource);
 const integrated = compile(candidate);
 const integrationDefaults = {
   mostrarunicorn: false, minoverlapticks: 1, exigirfvgdisponivelunicorn: true, maxbarrasfiltrofvg_bb: 2,
@@ -314,6 +321,8 @@ const integrationDefaults = {
   mostrarscoresmc: false, alertassmc: false, alertasfvg: false,
   alertaschochinterno: false, alertasbosinterno: false, alertasunicorn: false,
   mostrarvwapbos: false, mostrarvwapsweep: false, mostrarvwapswing: false,
+  habilitarmapaliquidez: false, minutosopeningrange: 30, faixaproximidadelqticks: 1, mostrarqualidadepoi: false,
+  periodorvolmapa: 60,
 };
 // As regressões executam a lógica atual com os defaults anteriores.
 const updated = { ...integrated, inputs: { ...acceptedManagedBB.inputs, ...integrationDefaults } };
@@ -582,8 +591,8 @@ function expectVwap(drawing, plot, bars, origin, current) {
   assert.ok(drawing.some(([action, slot]) => action === 'noplot' && slot === (plot % 2 === 0 ? plot - 1 : plot + 1)));
 }
 
-function liquidityArchive(model) {
-  return [1, 2].flatMap((side) => Array.from({ length: model.element('lqtotalniveis', side) }, (_, index) => {
+function liquidityArchive(model, sides = [1, 2]) {
+  return sides.flatMap((side) => Array.from({ length: model.element('lqtotalniveis', side) }, (_, index) => {
     const slot = (side - 1) * 100 + index;
     const state = model.element('lqestado', slot);
     if (!state) return null;
@@ -789,6 +798,211 @@ function idmSecondBOS(level = 110) {
 }
 
 const cases = {
+  MR01() {
+    const rows = Array.from({ length: 68 }, () => [105, 108, 102, 106, 90000, 1000]);
+    rows[59] = [106, 110, 102, 106, 90000, 1000];
+    rows[60] = [106, 110, 104, 105, 90000, 4100];
+    rows[61] = [105, 109, 104, 106, 90000, 6310];
+    rows[63] = [105, 110, 104, 106, 90000, 1100];
+    rows[65] = [106, 112, 104, 112, 90000, 2400];
+    rows[66] = [112, 112, 105, 109, 90000, 99999];
+    const events = { 59: [fact(1, 59, 110)] };
+    const config = { HabilitarMapaLiquidez: true, MostrarNiveisLiquidez: false };
+    const live = liquidityFixture(rows, events, { config, repeat: true });
+    const mapLabel = (result, index) => segments(result.trace[index]).find((line) => line[6].startsWith('LQ BSL'))[6];
+    assert.doesNotMatch(mapLabel(live, 60), /RVOL/);
+    assert.match(mapLabel(live, 61), /1 visitas.*RVOL 4\.10x$/);
+    assert.match(mapLabel(live, 62), /1 visitas.*RVOL 6\.00x$/);
+    assert.match(mapLabel(live, 63), /1 visitas.*RVOL 6\.00x$/);
+    assert.match(mapLabel(live, 64), /2 visitas.*RVOL 0\.96x$/);
+    assert.match(mapLabel(live, 66), /pendente.*RVOL 2\.10x$/);
+    assert.match(mapLabel(live, 67), /varrida SW.*RVOL 2\.10x$/);
+    const reload = liquidityFixture(rows, events, { config, historical: true });
+    assert.deepEqual(reload.trace.at(-1), live.trace.at(-1));
+    const off = liquidityFixture(rows, events, { config: { ...config, PeriodoRVOLMapa: 0 } });
+    assert.deepEqual(off.trace, live.trace.map((calls) => calls.map(([name, ...args]) => {
+      if (name === 'linesegment' && args[5].startsWith('LQ ')) args[5] = args[5].replace(/ \| RVOL (?:[\d.]+x|N\/D)$/, '');
+      return [name, ...args];
+    })));
+    const gap = liquidityFixture(rows.with(65, [112, 115, 112, 113, 90000, 99999]), events, { config });
+    assert.match(mapLabel(gap, 66), /invalidada.*2 visitas.*RVOL 0\.96x$/);
+    return 'média causal, pico da visita, reentrada, Sweep, gap, recarga e opção desligada';
+  },
+  MR02() {
+    const config = { HabilitarMapaLiquidez: true, PeriodoRVOLMapa: 2 };
+    const events = { 0: [fact(1, 0, 110)] };
+    for (const [quantities, expected] of [
+      [[100, 100, 300], /RVOL 3\.00x$/], [[0, 100, 300], /RVOL 6\.00x$/],
+      [[0, 0, 300], /RVOL N\/D$/], [[100, -1, 300], /RVOL N\/D$/], [[100, 100, 0], /RVOL N\/D$/],
+    ]) {
+      const rows = [...quantities, 100].map((quantity) => [105, 110, 104, 106, 80000, quantity]);
+      const { trace } = liquidityFixture(rows, events, { config });
+      const label = (index) => segments(trace[index]).find((line) => line[6].startsWith('LQ BSL'))[6];
+      assert.match(label(2), /RVOL N\/D$/);
+      assert.match(label(3), expected);
+    }
+    const rows = Array.from({ length: 6 }, () => [105, 110, 104, 106, 80000, 100]);
+    rows[1] = [105, 104, 103, 106, 80000, 100];
+    const { trace } = liquidityFixture(rows, { 2: [fact(1, 2, 110)] }, { config });
+    const label = (index) => segments(trace[index]).find((line) => line[6].startsWith('LQ BSL'))[6];
+    assert.match(label(4), /RVOL N\/D$/);
+    assert.match(label(5), /RVOL 1\.00x$/);
+    return 'aquecimento, quantidade zero ou negativa e nova janela após OHLC inválido';
+  },
+  MR03() {
+    const rows = Array.from({ length: 106 }, (_, index) => [100, 1000 - index, 90, 100, 0, 1000]);
+    rows[102] = [100, 902, 90, 100, 0, 4100];
+    const events = Object.fromEntries(Array.from({ length: 101 }, (_, index) =>
+      [index + 1, [fact(1, index, 1000 - index)]]));
+    events[104] = [fact(1, 103, 897)];
+    const { model, trace } = liquidityFixture(rows, events, {
+      config: { HabilitarMapaLiquidez: true, PeriodoRVOLMapa: 1 },
+    });
+    assert.ok(segments(trace[103]).some((line) => /varrida LG.*RVOL 4\.10x$/.test(line[6])));
+    const level = liquidityArchive(model).find(({ ticks }) => ticks === 897);
+    assert.equal(level.id, 101);
+    const newLine = segments(trace[105]).find((line) => line[1] === 897 && line[6].startsWith('LQ BSL'));
+    assert.match(newLine[6], /intacta.*0 visitas.*Qtd aprox 0$/);
+    return 'reciclagem da geração capturada com o pico e as visitas zerados';
+  },
+  ML01() {
+    const rows = [
+      [105, 108, 102, 106], [106, 110, 102, 106], [106, 110, 104, 105, 0, 5],
+      [105, 109, 104, 106, 0, 7], [106, 108, 103, 105], [105, 110, 104, 106, 0, 11],
+      [106, 112, 104, 112, 0, 13], [112, 112, 105, 109], [109, 109, 106, 108],
+    ];
+    const entries = { 1: [fact(1, 1, 110)] };
+    const options = { config: { HabilitarMapaLiquidez: true, MostrarNiveisLiquidez: false }, repeat: true };
+    const run = liquidityFixture(rows, entries, options);
+    const map = (calls) => segments(calls).filter((line) => line[6].startsWith('LQ BSL'));
+    assert.match(map(run.trace[2])[0][6], /DOL.*intacta.*0 visitas/);
+    assert.match(map(run.trace[5])[0][6], /testada.*1 visitas.*Qtd aprox 12/);
+    assert.match(map(run.trace[7])[0][6], /pendente.*2 visitas.*Qtd aprox 36/);
+    assert.match(map(run.trace[8])[0][6], /varrida SW.*2 visitas.*Qtd aprox 36/);
+    const historical = liquidityFixture(rows, entries, { ...options, historical: true });
+    assert.deepEqual(map(historical.trace.at(-1)), map(run.trace.at(-1)));
+    const gapRows = rows.with(6, [112, 114, 112, 113, 0, 500]);
+    const gap = liquidityFixture(gapRows, entries, options);
+    assert.match(map(gap.trace[7])[0][6], /invalidada.*2 visitas.*Qtd aprox 23/);
+    return 'visitas distintas, quantidade aproximada, Sweep tardio, gap e recarga';
+  },
+  ML02() {
+    const config = { HabilitarMapaLiquidez: true, InicioSessaoLQ: 900, FimSessaoLQ: 930,
+      IntervaloSessaoLQ: 15, MinutosOpeningRange: 15, FonteSessaoAnterior: true };
+    const rows = [];
+    const clock = {};
+    for (const [date, high, low] of [[1261102, 115, 85], [1261103, 118, 83], [1261104, 119, 82],
+      [1261105, 120, 80], [1261106, 130, 70], [1261109, 114, 90]]) {
+      clock[rows.length] = [date, 900];
+      rows.push([100, high, low, 101]);
+      clock[rows.length] = [date, 915];
+      rows.push([101, high - 2, low + 3, 100]);
+    }
+    const run = liquidityFixture(rows, {}, { config, clock, repeat: true });
+    const map = (calls) => segments(calls).filter((line) => line[6].startsWith('LQ '));
+    assert.ok(map(run.trace[0]).length === 0);
+    assert.ok(map(run.trace[1]).some((line) => line[1] === 115 && /ORH.*intacta/.test(line[6])));
+    assert.ok(map(run.trace[2]).some((line) => line[1] === 115 && /Sessao PDH/.test(line[6])));
+    assert.equal(map(run.trace[10]).filter((line) => line[1] === 130 && /PDH PWH/.test(line[6])).length, 1);
+    assert.equal(map(run.trace[10]).filter((line) => line[1] === 70 && /PDL PWL/.test(line[6])).length, 1);
+    const active = liquidityArchive(run.model, [5, 6]).filter(({ estado }) => estado === 1);
+    assert.ok(active.some(({ ticks, sources }) => ticks === 130 && sources.some(({ tipo }) => tipo === 7)));
+    const partial = liquidityFixture(rows, {}, { config, clock: { ...clock, 5: [1261104, 930] } });
+    assert.ok(!map(partial.trace[10]).some((line) => /PW[HL]/.test(line[6])));
+    const overnight = liquidityFixture(rows.slice(0, 4), {}, {
+      config: { ...config, InicioSessaoLQ: 2345, FimSessaoLQ: 15 },
+      clock: { 0: [1261102, 2345], 1: [1261103, 0], 2: [1261103, 2345], 3: [1261104, 0] },
+    });
+    assert.ok(map(overnight.trace[2]).some((line) => line[1] === 115 && /PDH/.test(line[6])));
+    return 'fontes de pregão, semana, janela de abertura, aliases, lacuna e meia-noite';
+  },
+  ML03() {
+    const rows = [[100, 105, 95, 100], [100, 120, 97, 100], [100, 105, 80, 100],
+      [100, 110, 95, 100], [100, 107, 90, 100], [105, 114, 103, 112], [112, 115, 105, 111]];
+    const result = liquidityFixture(rows, { 1: [fact(3, 1, 120)], 2: [fact(4, 2, 80)],
+      3: [fact(1, 3, 110)], 4: [fact(2, 4, 90)] }, { config: { HabilitarMapaLiquidez: true } });
+    const candidates = (index) => segments(result.trace[index]).filter((line) => /LQ (BSL|SSL) DOL/.test(line[6]));
+    assert.deepEqual(candidates(4).map((line) => line[1]), [110, 80]);
+    assert.match(candidates(4)[0][6], /interna/);
+    assert.match(candidates(4)[1][6], /externa/);
+    assert.deepEqual(candidates(5).map((line) => line[1]), [120, 90]);
+    return 'candidatos nos dois lados e classificação no range confirmado';
+  },
+  PQ01() {
+    const rows = Array.from({ length: 31 }, () => [100, 105, 95, 100, 0, 10]);
+    rows[23] = [100, 104, 94, 100, 0, 10];
+    rows[24] = [100, 115, 100, 112, 0, 30];
+    rows[25] = [118, 123, 116, 120, 0, 10];
+    rows[26] = [118, 122, 101, 117, 0, 10];
+    rows[27] = [118, 120, 100, 117, 0, 10];
+    rows[28] = [118, 122, 110, 117, 0, 10];
+    rows[29] = [115, 119, 99, 117, 0, 10];
+    const events = {
+      22: [fact(2, 22, 95)],
+      23: [fact(1, 23, 104)],
+      24: [{ ...fact(5, 23, 104, -1), ref: 23 }, { ...fact(9, 22, 96), ref: 23, hi: 103, state: 0 }],
+      25: [{ ...fact(13, 24, 104), ref: 23, hi: 116, state: 0 }],
+      26: [{ ...fact(13, 24, 104), ref: 23, hi: 116, birth: 25, state: 2 }],
+    };
+    const result = liquidityFixture(rows, events, { repeat: true, config: {
+      MostrarQualidadePOI: true, PeriodoATRSMC: 2, BufferRupturaSMCTicks: 1, MostrarFVG: false,
+      MostrarBlocosInternos: false, MostrarBlocosSwing: false,
+    } });
+    const read = (index, type) => segments(result.trace[index]).find((line) => line[6].startsWith('Qualidade ' + type))?.[6];
+    assert.match(read(25, 'OB'), /1\.20 ATR.*80%.*3\.00x.*CHoCH interno.*LQ #\d+.*0 visitas/);
+    assert.match(read(26, 'FVG'), /1\.20 ATR.*80%.*3\.00x.*12t.*1\.20 ATR.*CHoCH interno.*LQ #\d+/);
+    assert.match(read(30, 'OB'), /1\.20 ATR.*2 visitas.*2 mitigacoes.*57% mitig/);
+    assert.equal(read(27, 'FVG'), undefined);
+    return 'atributos congelados, impacto, captura, duas visitas e 57% de mitigação do OB';
+  },
+  PQ02() {
+    const bars = dated([[100, 105, 95, 100], [100, 114, 98, 112], [116, 120, 115, 118], [118, 122, 117, 120]]);
+    const model = runtime(integrated, bars, { MostrarQualidadePOI: true, MostrarFVG: false, FiltroAutomaticoFVG: false });
+    const drawings = bars.map((_, index) => model.step(index));
+    const quality = drawings.map((calls) => segments(calls).find((line) => line[6].startsWith('Qualidade FVG'))?.[6]);
+    assert.deepEqual(quality.slice(0, 3), [undefined, undefined, undefined]);
+    assert.match(quality[3], /Disp N\/D.*Corpo 75%.*Vol N\/D.*Gap 10t/);
+    return 'FVG do detector de OHLC, desenho legado oculto, atraso causal e aquecimento';
+  },
+  MQ01() {
+    assert.deepEqual(Object.entries(integrated.inputs).slice(0, Object.keys(beforeMapAndQuality.inputs).length),
+      Object.entries(beforeMapAndQuality.inputs));
+    assert.equal(integrated.inputs.habilitarmapaliquidez, false);
+    assert.equal(integrated.inputs.mostrarqualidadepoi, false);
+    const bars = generated(240);
+    const config = { MostrarVWAPBOS: true, MostrarVWAPSweep: true, MostrarVWAPSwing: true,
+      FonteSessaoAnterior: true, InicioSessaoLQ: 930, FimSessaoLQ: 1050, IntervaloSessaoLQ: 5 };
+    const legacyCalls = (calls) => calls.filter(([name, , , , , , label]) =>
+      name !== 'linesegment' || (!label.startsWith('LQ ') && !label.startsWith('Qualidade ')));
+    for (const mode of [0, 1, 2, 3, 4]) {
+      const options = { ...config, ModoFaixaOB: mode };
+      const prior = runtime(beforeMapAndQuality, bars, options);
+      const current = runtime(integrated, bars, options);
+      const enabled = runtime(integrated, bars, { ...options, HabilitarMapaLiquidez: true, MostrarQualidadePOI: true });
+      bars.forEach((_, index) => {
+        const last = index === bars.length - 1;
+        const expected = prior.step(index, last);
+        assert.deepEqual(current.step(index, last), expected, `modo ${mode}, barra ${index}, desligados`);
+        assert.deepEqual(legacyCalls(enabled.step(index, last)), expected, `modo ${mode}, barra ${index}, ligados`);
+      });
+    }
+    return 'parâmetros anteriores e desenho, alertas e VWAP nos cinco modos';
+  },
+  MQ02() {
+    const bars = generated(1310);
+    const config = { InicioSessaoLQ: 930, FimSessaoLQ: 1050, IntervaloSessaoLQ: 5 };
+    const median = (map, quality) => {
+      const times = [];
+      for (let run = 0; run < 3; run++) {
+        const model = runtime(integrated, bars, { ...config, HabilitarMapaLiquidez: map, MostrarQualidadePOI: quality });
+        const start = performance.now();
+        bars.forEach((_, index) => model.step(index, index === bars.length - 1));
+        times.push(performance.now() - start);
+      }
+      return times.sort((a, b) => a - b)[1].toFixed(1);
+    };
+    return `medianas locais em 1.310 candles, off/mapa/qualidade/ambos: ${median(false, false)}/${median(true, false)}/${median(false, true)}/${median(true, true)} ms`;
+  },
   V01() {
     // Rompimento em 4, qualificado em 6 por buffer de três ticks.
     const closes = [100, 100, 100, 110, 111, 112, 113, 114, 115];
@@ -1034,6 +1248,9 @@ const cases = {
       ['maxdistbarrasflipbb', 10], ['mostrarscoresmc', false], ['alertassmc', false], ['alertasfvg', false],
       ['alertaschochinterno', false], ['alertasbosinterno', false], ['alertasunicorn', false],
       ['mostrarvwapbos', false], ['mostrarvwapsweep', false], ['mostrarvwapswing', false],
+      ['habilitarmapaliquidez', false], ['minutosopeningrange', 30], ['faixaproximidadelqticks', 1],
+      ['mostrarqualidadepoi', false],
+      ['periodorvolmapa', 60],
     ]);
     assert.equal(sha(acceptedManagedBBSource), '5f4d48907bbf0ffba490d63e91889e5f66ba61669957083403d83ef278d7e817');
     assert.deepEqual(Object.entries(updated.inputs).slice(0, Object.keys(acceptedManagedBB.inputs).length),
