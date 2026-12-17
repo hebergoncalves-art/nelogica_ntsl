@@ -64,4 +64,11 @@ FVG em outro período e níveis de outros períodos ficam para entregas posterio
 - Exibir no mapa o pico de volume relativo em quantidade da visita mais recente, com período configurável e conferência por candle fechado.
 - Mostrar evidências quantitativas e frescor de Order Blocks e FVGs já detectados pelo SMC. A calibração de notas requer histórico real separado cronologicamente por família de POI.
 
+## Telemetria para leitura do gráfico
+
+- Oferecer um painel opcional no Profit Pro, com fonte grande e campos explícitos em ordem fixa. O bloco se desloca com o último candle e com a escala do gráfico.
+- Publicar o retrato do último candle fechado na virada seguinte. Exibir os horários de origem, confirmação e publicação dos eventos estruturais para que a leitura da tela preserve a sequência conhecida em Replay.
+- Informar a relação `ACIMA`, `ABAIXO` ou `TOQUE` do candle inteiro com cada VWAP ancorada e, separadamente, a posição do fechamento. Exibir valores indisponíveis com um estado explícito.
+- Conferir paridade dos desenhos e alertas existentes, estabilidade durante a formação do candle atual e equivalência entre Replay e recarga com o mesmo histórico.
+
 [Especificação](spec.md) · [LuxAlgo SMC](https://www.luxalgo.com/library/indicator/smart-money-concepts-smc/)

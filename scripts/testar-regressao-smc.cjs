@@ -50,6 +50,8 @@ function compile(source) {
   const inputs = {};
   const variables = new Map();
   const series = new Set();
+  const functions = new Map();
+  let locals = new Set();
   let at = 0;
   let loops = 0;
   const peek = () => tokens[at];
@@ -82,7 +84,7 @@ function compile(source) {
     const first = value(take());
     return eat('-') ? first - value(take()) : first;
   }
-  while (peek() !== 'begin') {
+  while (peek() !== 'begin' && peek() !== 'function') {
     const names = [take()];
     while (eat(',')) names.push(take());
     want(':');
@@ -105,19 +107,28 @@ function compile(source) {
   }
 
   const quoted = JSON.stringify;
+  function assertFunctionScope(name) {
+    if (!locals.size || locals.has(name) || name === 'true' || name === 'false') return;
+    assert.ok(!Object.hasOwn(constants, name) && !Object.hasOwn(inputs, name) && !variables.has(name),
+      `Identificador do escopo principal usado dentro de uma função NTSL: ${name}`);
+  }
   function call(name) {
     const args = [];
     if (!eat(')')) {
       do {
         if ((name === 'highest' || name === 'lowest') && args.length === 0) {
-          args.push(quoted(take()));
+          const field = take();
+          assertFunctionScope(field);
+          args.push(quoted(field));
         } else {
           args.push(expr());
         }
       } while (eat(','));
       want(')');
     }
-    return `m.call(${quoted(name)},[${args.join(',')}])`;
+    return functions.has(name)
+      ? `${name}(m,${args.join(',')})`
+      : `m.call(${quoted(name)},[${args.join(',')}])`;
   }
   function expr(minimum = 1) {
     let lhs;
@@ -131,6 +142,7 @@ function compile(source) {
       lhs = token;
     } else {
       assert.match(token, /^\w+$/);
+      assertFunctionScope(token);
       if (eat('(')) {
         lhs = call(token);
       } else if (eat('[')) {
@@ -140,7 +152,7 @@ function compile(source) {
         if (!array) series.add(token);
         lhs = `m.${array ? 'element' : 'get'}(${quoted(token)},${offset})`;
       } else {
-        lhs = `m.get(${quoted(token)})`;
+        lhs = locals.has(token) ? token : `m.get(${quoted(token)})`;
       }
     }
     while (binary[peek()]?.[0] >= minimum) {
@@ -172,6 +184,7 @@ function compile(source) {
     }
     if (eat('for')) {
       const name = take();
+      assertFunctionScope(name);
       want(':=');
       const first = expr();
       const direction = take();
@@ -188,6 +201,7 @@ function compile(source) {
       return `{const first=${first},limit=${last};for(let i${id}=first;i${id}${ascending ? '<=' : '>='}limit;i${id}${ascending ? '++' : '--'}){m.set(${quoted(name)},i${id});${body}}}`;
     }
     const name = take();
+    assertFunctionScope(name);
     if (eat('(')) return `${call(name)};`;
     let offset;
     if (eat('[')) {
@@ -196,13 +210,33 @@ function compile(source) {
       assert.ok(variables.get(name)?.range, name);
     }
     want(':=');
+    if (locals.has(name)) return `${name}=${expr()};`;
     assert.ok(variables.has(name), name);
     return `m.set(${quoted(name)},${expr()}${offset ? `,${offset}` : ''});`;
+  }
+  while (eat('function')) {
+    const name = take();
+    const parameters = [];
+    want('(');
+    do {
+      parameters.push(take());
+      want(':');
+      assert.ok(['integer', 'float', 'boolean', 'string'].includes(take()));
+    } while (eat(';'));
+    want(')');
+    want(':');
+    const type = take();
+    want(';');
+    locals = new Set([...parameters, 'result']);
+    const body = statement();
+    want(';');
+    functions.set(name, `function ${name}(m,${parameters.join(',')}) { let result = ${quoted(defaultValue(type))}; ${body} return result; }`);
+    locals.clear();
   }
   const code = statement();
   assert.ok(eat(';') || eat('.'));
   assert.equal(at, tokens.length);
-  return { execute: new Function('m', code), constants, inputs, variables, series };
+  return { execute: new Function('m', [...functions.values(), code].join('\n')), constants, inputs, variables, series };
 }
 
 function defaultValue(type) {
@@ -247,6 +281,7 @@ function runtime(program, bars, overrides = {}, tick = 1) {
       if (name === 'currentbar') return index;
       if (name === 'lastbaronchart') return last;
       if (name === 'minpriceincrement') return tick;
+      if (name === 'itminute') return 1;
       if (Object.hasOwn(candleFields, name)) return bars[index - lag]?.[candleFields[name]] ?? 0;
       if (Object.hasOwn(inputs, name)) return inputs[name];
       if (Object.hasOwn(constants, name)) return constants[name];
@@ -275,6 +310,9 @@ function runtime(program, bars, overrides = {}, tick = 1) {
       if (name === 'ceiling') return Math.ceil(...args);
       if (name === 'round') return Math.sign(args[0]) * Math.round(Math.abs(args[0]));
       if (name === 'floattostring') return args[0].toFixed(args[1]);
+      if (name === 'getasset') return 'WIN';
+      if (name === 'graphicinterval') return 1;
+      if (name === 'graphicoffset') return 5;
       if (name === 'calcdate') return calcDate(...args);
       if (name === 'dayofweek') return ntslDate(args[0]).getUTCDay();
       if (name === 'rgb') return args[0] + 256 * args[1] + 65536 * args[2];
@@ -323,6 +361,7 @@ const integrationDefaults = {
   mostrarvwapbos: false, mostrarvwapsweep: false, mostrarvwapswing: false,
   habilitarmapaliquidez: false, minutosopeningrange: 30, faixaproximidadelqticks: 1, mostrarqualidadepoi: false,
   periodorvolmapa: 60,
+  mostrartelemetria: false, paginatelemetria: 0, tamanhofontetelemetria: 16,
 };
 // As regressões executam a lógica atual com os defaults anteriores.
 const updated = { ...integrated, inputs: { ...acceptedManagedBB.inputs, ...integrationDefaults } };
@@ -798,6 +837,154 @@ function idmSecondBOS(level = 110) {
 }
 
 const cases = {
+  T05() {
+    const source = (body) => `
+      const EstadoPrincipal = 1;
+      input PeriodoPrincipal(10);
+      var ValorPrincipal : Integer;
+          FaixasPrincipais : array[1..2] of Integer;
+      function EstadoLocal(Codigo : Integer) : Integer;
+      begin
+        ${body}
+      end;
+      begin
+        Plot(EstadoLocal(3));
+      end;
+    `;
+    for (const body of ['Result := EstadoPrincipal;', 'Result := PeriodoPrincipal;',
+      'Result := ValorPrincipal;', 'Result := FaixasPrincipais[1];', 'ValorPrincipal := Codigo;']) {
+      assert.throws(() => compile(source(body)), /Identificador do escopo principal/);
+    }
+    const local = runtime(compile(source('Result := Codigo;')), dated([[100, 100, 100, 100]]));
+    assert.deepEqual(local.step(0), [['plot', 3]]);
+    return 'simulador rejeita constantes, inputs e variáveis do escopo principal em funções NTSL';
+  },
+  T04() {
+    const rows = [[100, 105, 95, 100], [100, 110, 90, 100], [100, 107, 93, 100],
+      [101, 112, 99, 104], [104, 108, 100, 105]];
+    const facts = { 1: [fact(3, 1, 110), fact(4, 1, 90), { ...fact(9, 1, 95), hi: 98, state: 0 }] };
+    const config = { MostrarTelemetria: true, PaginaTelemetria: 2 };
+    const detail = liquidityFixture(rows, facts, { program: integrated, config, repeat: true }).trace;
+    assert.ok(labels([detail[2]]).some((line) => /^OB_INTERNO=.*LO=95 \| HI=98 \| ESTADO=ATIVO/.test(line)));
+    assert.ok(labels([detail[3]]).some((line) => /^BSL=.*PRECO=110/.test(line)));
+    assert.ok(labels([detail[4]]).some((line) => /^SSL=.*PRECO=90/.test(line)));
+    const summary = liquidityFixture(rows, facts, { program: integrated, config: { ...config, PaginaTelemetria: 0 } }).trace;
+    assert.ok(labels([summary[2]]).some((line) => /^POI=OB_INTERNO/.test(line)));
+    assert.ok(labels([summary[4]]).some((line) => /^CAPTURA=GRAB_BSL.*PRECO=110.*PUBLICADA=.*#4/.test(line)));
+    const modeled = structuralBreakerFixture({ config: { ...config, ModoFaixaOB: 0, MostrarUnicorn: true, MostrarFVG: false }, repeat: true });
+    assert.ok(labels([modeled.trace[24]]).some((line) => /^BREAKER=\d+ \| LO=119 \| HI=127 \| ESTADO=/.test(line)));
+    assert.ok(labels([modeled.trace[24]]).includes('UNICORN=SEM_EVENTO'));
+    assert.ok(labels([modeled.trace[25]]).some((line) => /^UNICORN=\d+_\d+ .*ESTADO=ATIVO/.test(line)));
+    assert.ok(labels([poiFixture({ config }).trace[16]]).some((line) => /^FLIP=\d+ \| LO=107 \| HI=112 /.test(line)));
+    assert.ok(labels([idmFixture({ config }).trace[17]]).some((line) => /^IDM=\d+ .*ESTADO=ATIVO/.test(line)));
+
+    const previous = compile(execFileSync('git', ['show', `3ee453c:${path}`], { cwd: root }));
+    const bars = swingBars();
+    for (const mode of [0, 1, 2, 3, 4]) {
+      const options = { PeriodoSwing: 10, ModoFaixaOB: mode, MostrarVWAPBOS: true, MostrarVWAPSWEEP: true, MostrarVWAPSWING: true };
+      const baseline = runtime(previous, bars, options);
+      const hidden = runtime(integrated, bars, options);
+      const shown = runtime(integrated, bars, { ...options, MostrarTelemetria: true });
+      bars.forEach((_, bar) => {
+        const expected = baseline.step(bar);
+        assert.deepEqual(hidden.step(bar), expected);
+        const trace = shown.step(bar);
+        const panel = ([call, , , , size]) => call === 'plottext' && size === 16;
+        assert.equal(trace.some(panel), mode === 0);
+        assert.deepEqual(trace.filter((call) => !panel(call)), expected);
+      });
+    }
+    return 'zonas e liquidez fechadas, painel exclusivo do modo padrão e paridade com os cinco modos anteriores';
+  },
+  T02() {
+    const rows = [100, 100, 100, 110, 111, 112, 113, 114].map((close) => [close, close + 1, close - 1, close, 1000, 1]);
+    const config = { MostrarTelemetria: true, PaginaTelemetria: 1, BufferRupturaSMCTicks: 3 };
+    const options = { program: integrated, config, repeat: true };
+    const delayed = liquidityFixture(rows, { 2: [fact(3, 1, 110)], 4: [fact(7, 1, 110, 1)] }, options);
+    const swingBreak = (trace, bar) => labels([trace[bar]]).find((label) => label.startsWith('RUPTURA_SWING='));
+    const swingTimes = (trace, bar) => labels([trace[bar]]).find((label) => label.startsWith('TEMPO_SWING='));
+    const resolution = (trace, bar) => labels([trace[bar]]).find((label) => label.startsWith('QUALIFICACAO_SWING='));
+    assert.equal(swingBreak(delayed.trace, 4), 'RUPTURA_SWING=SEM_EVENTO');
+    assert.match(swingBreak(delayed.trace, 5), /BOS_ALTA.*CAUSAL=AGUARDANDO/);
+    assert.match(swingTimes(delayed.trace, 5), /ORIGEM=.*#1 .*CONFIRMADA=.*#4 .*PUBLICADA=.*#5$/);
+    assert.equal(resolution(delayed.trace, 5), 'QUALIFICACAO_SWING=SEM_EVENTO');
+    assert.equal(swingBreak(delayed.trace, 6), swingBreak(delayed.trace, 5));
+    assert.match(swingBreak(delayed.trace, 7), /BOS_ALTA.*CAUSAL=QUALIFICADO/);
+    assert.equal(swingTimes(delayed.trace, 7), swingTimes(delayed.trace, 5));
+    assert.match(resolution(delayed.trace, 7), /RESOLVIDA_EM=.*#6 .*PUBLICADA=.*#7$/);
+
+    const sameBar = liquidityFixture(rows, { 4: [fact(3, 1, 110), fact(7, 1, 110, 1)] }, options);
+    assert.match(swingBreak(sameBar.trace, 5), /CAUSAL=TARGET_NOT_PREKNOWN/);
+
+    const bars = swingBars();
+    const live = runtime(integrated, bars, { ...config, PeriodoSwing: 10, MostrarPivos: true });
+    for (let i = 0; i <= 10; i++) live.step(i);
+    const candidate = bars[11];
+    assert.ok(labels([live.step(11)]).includes('Topo swing'));
+    assert.ok(labels([live.step(11)]).includes('SWING_TOPO=SEM_EVENTO'));
+    bars[11] = [candidate[0], 121, candidate[2], candidate[3], ...candidate.slice(4)];
+    assert.ok(!labels([live.step(11)]).includes('Topo swing'));
+    assert.ok(labels([live.step(12)]).includes('SWING_TOPO=SEM_EVENTO'));
+    return 'pivô intrabar descartado, alvo ainda desconhecido e tempos imutáveis de ruptura com buffer tardio';
+  },
+  T03() {
+    const rows = [[100, 100, 100, 100, 0, 1], [104, 104, 104, 104, 0, 3],
+      [104, 108, 102, 108, 0, 0], [101, 102, 100, 101, 0, 0], [103, 103, 103, 103, 0, 0],
+      [92, 92, 92, 92, 0, 2], [96, 96, 96, 96, 0, 2], [99, 99, 99, 99, 0, 0]];
+    const facts = { 1: [fact(3, 0, 100)], 5: [fact(4, 5, 92)] };
+    const config = { MostrarTelemetria: true, MostrarVWAPSwing: true, HabilitarCapturasLiquidez: false };
+    const run = (input, overrides = {}) => liquidityFixture(input, facts, { program: integrated, config: { ...config, ...overrides }, repeat: true });
+    const vwap = (trace, bar) => labels([trace[bar]]).find((label) => label.startsWith('VWAP_SWING='));
+    const { trace } = run(rows);
+    assert.equal(vwap(trace, 2), 'VWAP_SWING=SEM_ANCORA');
+    assert.match(vwap(trace, 3), /^VWAP_SWING=103\.0+ \| CANDLE=TOQUE \| FECHAMENTO=ACIMA$/);
+    assert.match(vwap(trace, 4), /CANDLE=ABAIXO \| FECHAMENTO=ABAIXO$/);
+    assert.match(vwap(trace, 5), /CANDLE=TOQUE \| FECHAMENTO=TOQUE$/);
+    assert.match(vwap(trace, 6), /^VWAP_SWING=99\.3+ \| CANDLE=ABAIXO \| FECHAMENTO=ABAIXO$/);
+    assert.match(vwap(trace, 7), /^VWAP_SWING=94\.0+ \| CANDLE=ACIMA \| FECHAMENTO=ACIMA$/);
+    const details = run(rows, { PaginaTelemetria: 3 }).trace;
+    assert.match(labels([details[6]]).find((label) => label.startsWith('ANCORA_SWING=')), /ORIGEM=.*#0 .*PUBLICADA=.*#2/);
+    assert.match(labels([details[7]]).find((label) => label.startsWith('ANCORA_SWING=')), /ORIGEM=.*#5 .*PUBLICADA=.*#6/);
+    assert.equal(vwap(run(rows.map((row) => [...row.slice(0, 5), 0])).trace, 3), 'VWAP_SWING=SEM_VOLUME');
+    assert.equal(vwap(run(rows, { MostrarVWAPSwing: false }).trace, 3), 'VWAP_SWING=DESATIVADO');
+    const fractional = liquidityFixture(Array.from({ length: 4 }, () => [0.1, 0.1, 0.1, 0.1, 0, 1]),
+      { 1: [fact(3, 0, 0.1)] }, { program: integrated, tick: 0.01, config });
+    assert.match(vwap(fractional.trace, 3), /CANDLE=TOQUE \| FECHAMENTO=TOQUE$/);
+    return 'VWAP do próprio candle, toque e fechamento, ausência de peso e reancoragem sem leitura retroativa';
+  },
+  T01() {
+    const bars = swingBars().slice(0, 42);
+    const options = { PeriodoSwing: 10, MostrarTelemetria: true };
+    const live = runtime(integrated, bars, options);
+    const historical = runtime(integrated, bars, options);
+    const off = runtime(integrated, bars, { PeriodoSwing: 10 });
+    const frame = (trace) => trace.filter(([call, , , , size]) => call === 'plottext' && size === 16);
+
+    for (let index = 0; index < bars.length; index++) {
+      const expected = frame(live.step(index));
+      const candle = bars[index];
+      bars[index] = [candle[0], candle[1] + 200, candle[2] - 200, candle[0], ...candle.slice(4)];
+      assert.deepEqual(frame(live.step(index)), expected);
+      bars[index] = candle;
+      assert.deepEqual(frame(live.step(index)), expected);
+      assert.deepEqual(frame(off.step(index)), []);
+      const loaded = frame(historical.step(index, index === bars.length - 1));
+      assert.deepEqual(loaded, index === bars.length - 1 ? expected : []);
+      assert.equal(expected[0]?.[1], 'SMC_TELEMETRIA_V1 | PAGINA=RESUMO');
+      if (index === 0) assert.match(expected[3][1], /DADOS=AQUECIMENTO/);
+      else {
+        assert.match(expected[2][1], new RegExp(`^CANDLE=.*#${index - 1} \\| ESTADO_CANDLE=FECHADO$`));
+        assert.match(expected[3][1], new RegExp(`^PUBLICADO_EM=.*#${index} \\| DADOS=VALIDOS$`));
+      }
+      assert.ok(expected.every((call, row) => row === 0 || call[5] < expected[row - 1][5]));
+    }
+
+    const jumped = runtime(integrated, bars, options);
+    jumped.step(0);
+    jumped.step(1);
+    assert.match(frame(jumped.step(4))[3][1], /DADOS=LACUNA/);
+    return 'retrato estável no candle em formação, recarga, desativação e lacuna';
+  },
   MR01() {
     const rows = Array.from({ length: 68 }, () => [105, 108, 102, 106, 90000, 1000]);
     rows[59] = [106, 110, 102, 106, 90000, 1000];
@@ -1251,6 +1438,7 @@ const cases = {
       ['habilitarmapaliquidez', false], ['minutosopeningrange', 30], ['faixaproximidadelqticks', 1],
       ['mostrarqualidadepoi', false],
       ['periodorvolmapa', 60],
+      ['mostrartelemetria', false], ['paginatelemetria', 0], ['tamanhofontetelemetria', 16],
     ]);
     assert.equal(sha(acceptedManagedBBSource), '5f4d48907bbf0ffba490d63e91889e5f66ba61669957083403d83ef278d7e817');
     assert.deepEqual(Object.entries(updated.inputs).slice(0, Object.keys(acceptedManagedBB.inputs).length),
@@ -3491,6 +3679,9 @@ const cases = {
       filtrofibbb: 1,
       mostrarscoresmc: true,
       alertasfvg: true,
+      mostrartelemetria: false,
+      paginatelemetria: 0,
+      tamanhofontetelemetria: 16,
     };
     assert.deepEqual(Object.entries(integrated.inputs), Object.entries({ ...updated.inputs, ...expectedDefaults }));
     for (const tick of [5, 0.5]) {
@@ -3740,7 +3931,9 @@ const cases = {
 
 console.log(`Baseline ${commit} SHA-256 ${sha(baseline)}`);
 console.log(`Candidato SHA-256 ${sha(candidate)}`);
-for (const [id, test] of Object.entries(cases)) {
+const selectedCases = process.argv.slice(2);
+for (const id of selectedCases) assert.ok(Object.hasOwn(cases, id), `Cenário desconhecido: ${id}`);
+for (const [id, test] of Object.entries(cases).filter(([id]) => !selectedCases.length || selectedCases.includes(id))) {
   try {
     console.log(`${id} PASS (local) — ${test()}`);
   } catch (error) {

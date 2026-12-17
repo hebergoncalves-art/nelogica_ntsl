@@ -400,6 +400,9 @@ input
   FaixaProximidadeLQTicks(1);
   MostrarQualidadePOI(False);
   PeriodoRVOLMapa(60);
+  MostrarTelemetria(False);
+  PaginaTelemetria(0);
+  TamanhoFonteTelemetria(16);
 
 var
   alertaBarraNova : Boolean;
@@ -819,7 +822,106 @@ var
   qualidadeDisp, qualidadeCorpo, qualidadeVolume, qualidadeMitigacao, qualidadeLarguraATR : array[0..SMCUltimoIndice] of Float;
   qualidadeRotulo : String;
 
+  telemetriaAtiva : Boolean;
+  telemetriaBarra, telemetriaPagina, telemetriaFonte, telemetriaLinha, telemetriaLag,
+    telemetriaJanela, telemetriaCasas : Integer;
+  telemetriaTopo, telemetriaFundo, telemetriaPasso, telemetriaTick : Float;
+  telemetriaAtivoPeriodo, telemetriaEstado : String;
+  telemetriaLinhas : array[1..16] of String;
+  telemetriaFaixa, telemetriaEscala, telemetriaBase, telemetriaSlot,
+    telemetriaEscolha, telemetriaResolucao, telemetriaVWAPCasas, telemetriaCodigoEstado : Integer;
+  telemetriaMeioPD, telemetriaBandaPD, telemetriaToleranciaVWAP : Float;
+  telemetriaCampo, telemetriaTipo, telemetriaCarimboOrigem, telemetriaCarimboPublicacao : String;
+  telemetriaEvento : array[1..8] of Integer;
+  telemetriaRotuloRuptura : array[SMCAguardando..SMCContextoPerdido] of String;
+  telemetriaRotuloZona : array[POIAguardaSaida..POIEncerrada] of String;
+  telemetriaRuptura, telemetriaTempoRuptura, telemetriaTempoResolucao : array[0..1] of String;
+  telemetriaVWAPNome, telemetriaVWAPEstado : array[1..3] of String;
+  telemetriaVWAPValor : array[1..3] of Float;
+  telemetriaVWAPOrigem, telemetriaVWAPConhecida, telemetriaVWAPPublicacao : array[1..3] of Integer;
+  telemetriaGrupo, telemetriaLado, telemetriaFimFaixa, telemetriaMomento,
+    telemetriaRegistro, telemetriaCapturaSlot, telemetriaCapturaPublicacao,
+    telemetriaCapturaID, telemetriaFonteLQ, telemetriaNivelFonte : Integer;
+  telemetriaZonaAtiva : Boolean;
+  telemetriaZonaLo, telemetriaZonaHi : Float;
+  telemetriaID, telemetriaExtra, telemetriaCaptura, telemetriaCalendario, telemetriaZona : String;
+  telemetriaNivelLQ : array[1..2] of Integer;
+  telemetriaSessao : array[1..6] of Integer;
+
+function TelemetriaCarimbo(Dia : Integer; Hora : Integer; Barra : Integer) : String;
 begin
+  Result := "INDISPONIVEL";
+  if (Barra >= 0) and (Dia > 0) then
+  begin
+    Result := FloatToString(Dia + 19000000, 0) + "T";
+    if Hora < 1000 then
+      Result := Result + "0";
+    if Hora < 100 then
+      Result := Result + "0";
+    if Hora < 10 then
+      Result := Result + "0";
+    Result := Result + FloatToString(Hora, 0) + "#" + FloatToString(Barra, 0);
+  end;
+end;
+
+function TelemetriaDirecao(Direcao : Integer) : String;
+begin
+  Result := "NEUTRO";
+  if Direcao = 1 then
+    Result := "ALTA"
+  else if Direcao = -1 then
+    Result := "BAIXA"
+  else if Direcao = 2 then
+    Result := "TRANSICAO";
+end;
+
+function TelemetriaRelacao(Minimo : Float; Maximo : Float; Nivel : Float; Tolerancia : Float) : String;
+begin
+  Result := "TOQUE";
+  if Maximo < Nivel - Tolerancia then
+    Result := "ABAIXO"
+  else if Minimo > Nivel + Tolerancia then
+    Result := "ACIMA";
+end;
+
+function TelemetriaEvidencia(Valor : Float; Casas : Integer) : String;
+begin
+  Result := "INDISPONIVEL";
+  if Valor >= 0 then
+    Result := FloatToString(Valor, Casas);
+end;
+
+function TelemetriaPriorizaZona(NovaAtiva : Boolean; NovaPublicacao : Integer; AtualAtiva : Boolean; AtualPublicacao : Integer) : Boolean;
+begin
+  Result := (NovaAtiva and not AtualAtiva) or ((NovaAtiva = AtualAtiva) and (NovaPublicacao > AtualPublicacao));
+end;
+
+begin
+  telemetriaAtiva := MostrarTelemetria and (ModoFaixaOB = 0);
+  if telemetriaAtiva and (CurrentBar = 0) then
+  begin
+    telemetriaBarra := -1;
+    // Os codigos do motor estao no escopo principal da NTSL.
+    for telemetriaCodigoEstado := SMCAguardando to SMCContextoPerdido do
+      telemetriaRotuloRuptura[telemetriaCodigoEstado] := "INDISPONIVEL";
+    telemetriaRotuloRuptura[SMCAguardando] := "AGUARDANDO";
+    telemetriaRotuloRuptura[SMCQualificado] := "QUALIFICADO";
+    telemetriaRotuloRuptura[SMCTargetNotPreknown] := "TARGET_NOT_PREKNOWN";
+    telemetriaRotuloRuptura[SMCSemCruzamento] := "SEM_CRUZAMENTO";
+    telemetriaRotuloRuptura[SMCCancelado] := "CANCELADO";
+    telemetriaRotuloRuptura[SMCExpirado] := "EXPIRADO";
+    telemetriaRotuloRuptura[SMCAlvoSubstituido] := "ALVO_SUBSTITUIDO";
+    telemetriaRotuloRuptura[SMCContextoPerdido] := "CONTEXTO_PERDIDO";
+
+    telemetriaRotuloZona[POIAguardaSaida] := "AGUARDA_SAIDA";
+    telemetriaRotuloZona[POIFresh] := "FRESCO";
+    telemetriaRotuloZona[POITocada] := "TOCADO";
+    telemetriaRotuloZona[POIMitigada50] := "MITIGADO_50";
+    telemetriaRotuloZona[POIMitigadaTotal] := "MITIGADO_TOTAL";
+    telemetriaRotuloZona[POIInvalidada] := "INVALIDADO";
+    telemetriaRotuloZona[POIExpirada] := "EXPIRADO";
+    telemetriaRotuloZona[POIEncerrada] := "ENCERRADO";
+  end;
   qualidadeCalcula := MostrarQualidadePOI and (ModoFaixaOB = 0);
   // Gravar data e hora em series antes de consultar candles anteriores.
   dataCandle := Date;
@@ -980,7 +1082,7 @@ begin
     mapaORValido := (MinutosOpeningRange > 0) and (MinutosOpeningRange <= lqSessaoDuracao)
       and (Mod(MinutosOpeningRange, IntervaloSessaoLQ) = 0);
   smcCalcula := DebugSMC or flipCalcula or idmCalcula or lqCalcula or bbCalcula or AlertasFVG
-    or AlertasCHoCHInterno or AlertasBOSInterno or vwapCalcula or mapaCalcula or qualidadeCalcula;
+    or AlertasCHoCHInterno or AlertasBOSInterno or vwapCalcula or mapaCalcula or qualidadeCalcula or telemetriaAtiva;
 
   smcColeta := False;
   if smcCalcula then
@@ -7310,6 +7412,28 @@ begin
             end;
         end;
       end;
+      // Congelar a VWAP de t antes de aplicar as ancoras publicadas em t+1.
+      if telemetriaAtiva and vwapCalcula then
+        for vwapTipo := 1 to 3 do
+        begin
+          telemetriaVWAPEstado[vwapTipo] := "DESATIVADO";
+          if vwapHabilitada[vwapTipo] then
+          begin
+            telemetriaVWAPOrigem[vwapTipo] := vwapOrigem[vwapTipo];
+            telemetriaVWAPConhecida[vwapTipo] := telemetriaVWAPPublicacao[vwapTipo];
+            telemetriaVWAPEstado[vwapTipo] := "SEM_ANCORA";
+            if vwapOrigem[vwapTipo] >= 0 then
+            begin
+              vwapPeso := vwapPesoAcumulado[1] - vwapPesoBase[vwapTipo];
+              telemetriaVWAPEstado[vwapTipo] := "SEM_VOLUME";
+              if vwapPeso > 0 then
+              begin
+                telemetriaVWAPValor[vwapTipo] := (vwapValorAcumulado[1] - vwapValorBase[vwapTipo]) / vwapPeso;
+                telemetriaVWAPEstado[vwapTipo] := "VALIDO";
+              end;
+            end;
+          end;
+        end;
       if vwapCalcula then
         for vwapTipo := 1 to 3 do
           if vwapNovaOrigem[vwapTipo] > vwapOrigem[vwapTipo] then
@@ -7322,6 +7446,8 @@ begin
                 vwapPlotAtivo[vwapTipo] := vwapPlotAtivo[vwapTipo] - 1;
             end;
             vwapOrigem[vwapTipo] := vwapNovaOrigem[vwapTipo];
+            if telemetriaAtiva then
+              telemetriaVWAPPublicacao[vwapTipo] := CurrentBar;
             vwapPesoBase[vwapTipo] := 0;
             vwapValorBase[vwapTipo] := 0;
             if vwapOrigem[vwapTipo] > 0 then
@@ -9790,4 +9916,643 @@ begin
             flipCor, 1, flipTraco, 8, 1, flipInicioHora, flipFimHora);
       end;
     end;
+
+  if telemetriaAtiva and LastBarOnChart then
+  begin
+    if telemetriaBarra <> CurrentBar then
+    begin
+      telemetriaPagina := PaginaTelemetria;
+      if (telemetriaPagina < 0) or (telemetriaPagina > 3) then
+        telemetriaPagina := 0;
+      telemetriaFonte := Round(Max(14, Min(28, TamanhoFonteTelemetria)));
+      telemetriaLinhas[1] := "SMC_TELEMETRIA_V1 | PAGINA=RESUMO";
+      if telemetriaPagina = 1 then
+        telemetriaLinhas[1] := "SMC_TELEMETRIA_V1 | PAGINA=ESTRUTURA"
+      else if telemetriaPagina = 2 then
+        telemetriaLinhas[1] := "SMC_TELEMETRIA_V1 | PAGINA=ZONAS_LIQUIDEZ"
+      else if telemetriaPagina = 3 then
+        telemetriaLinhas[1] := "SMC_TELEMETRIA_V1 | PAGINA=ANCORAS";
+      telemetriaAtivoPeriodo := "ATIVO=" + GetAsset() + " | PERIODO=" + FloatToString(GraphicOffset(), 0);
+      if GraphicInterval() = itMinute then
+        telemetriaAtivoPeriodo := telemetriaAtivoPeriodo + " MIN"
+      else
+        telemetriaAtivoPeriodo := telemetriaAtivoPeriodo + " | TIPO_GRAFICO=" + FloatToString(GraphicInterval(), 0);
+      telemetriaLinhas[2] := telemetriaAtivoPeriodo;
+      for telemetriaLinha := 5 to 16 do
+        telemetriaLinhas[telemetriaLinha] := "";
+
+      telemetriaEstado := "AQUECIMENTO";
+      telemetriaLinhas[3] := "CANDLE=INDISPONIVEL | ESTADO_CANDLE=SEM_FECHAMENTO";
+      telemetriaTopo := Open;
+      telemetriaFundo := Open;
+      if CurrentBar > 0 then
+      begin
+        telemetriaEstado := "LACUNA";
+        if smcOrigemPublicada = CurrentBar - 1 then
+        begin
+          telemetriaEstado := "INDISPONIVEL";
+          if smcBarraValida then
+            telemetriaEstado := "VALIDOS";
+        end;
+        telemetriaLinhas[3] := "CANDLE=" + TelemetriaCarimbo(dataCandle[1], horaCandle[1], CurrentBar - 1)
+          + " | ESTADO_CANDLE=FECHADO";
+        telemetriaTopo := High[1];
+        telemetriaFundo := Low[1];
+        telemetriaJanela := Round(Min(32, CurrentBar));
+        for telemetriaLag := 2 to telemetriaJanela do
+        begin
+          telemetriaTopo := Max(telemetriaTopo, High[telemetriaLag]);
+          telemetriaFundo := Min(telemetriaFundo, Low[telemetriaLag]);
+        end;
+      end;
+      telemetriaLinhas[4] := "PUBLICADO_EM=INDISPONIVEL | DADOS=" + telemetriaEstado;
+      if (CurrentBar > 0) and (smcOrigemPublicada = CurrentBar - 1) then
+        telemetriaLinhas[4] := "PUBLICADO_EM=" + TelemetriaCarimbo(dataCandle, horaCandle, CurrentBar)
+          + " | DADOS=" + telemetriaEstado;
+      telemetriaJanela := 14;
+      if telemetriaPagina = 1 then
+        telemetriaJanela := 16
+      else if telemetriaPagina = 2 then
+        telemetriaJanela := 15;
+      telemetriaPasso := Max(Max(MinPriceIncrement, 0.000001), (telemetriaTopo - telemetriaFundo) / telemetriaJanela);
+      if telemetriaEstado = "VALIDOS" then
+      begin
+        telemetriaCasas := 0;
+        telemetriaTick := MinPriceIncrement;
+        while (telemetriaCasas < 6) and (Abs(telemetriaTick - Round(telemetriaTick)) > 0.000001) do
+        begin
+          telemetriaTick := telemetriaTick * 10;
+          telemetriaCasas := telemetriaCasas + 1;
+        end;
+        telemetriaVWAPCasas := Round(Max(4, telemetriaCasas + 2));
+        // Neutralizar apenas ruido aritmetico, sem arredondar a VWAP para a grade de preco.
+        telemetriaToleranciaVWAP := smcTick * 0.000001;
+
+        if (telemetriaPagina = 0) or (telemetriaPagina = 1) then
+        begin
+          for telemetriaFaixa := 1 to 8 do
+          begin
+            telemetriaEvento[telemetriaFaixa] := -1;
+            telemetriaBase := SMCBaseHistorico + (telemetriaFaixa - 1) * SMCCapacidade;
+            for telemetriaSlot := telemetriaBase to telemetriaBase + smcUsados[telemetriaFaixa] - 1 do
+              if smcEventoDadosValidos[telemetriaSlot] then
+              begin
+                telemetriaEscolha := telemetriaEvento[telemetriaFaixa];
+                if telemetriaEscolha < 0 then
+                  telemetriaEvento[telemetriaFaixa] := telemetriaSlot
+                else if smcEventoConfirmacao[telemetriaSlot] > smcEventoConfirmacao[telemetriaEscolha] then
+                  telemetriaEvento[telemetriaFaixa] := telemetriaSlot;
+              end;
+          end;
+
+          for telemetriaEscala := 0 to 1 do
+          begin
+            telemetriaFaixa := 5 + 2 * telemetriaEscala;
+            telemetriaEscolha := telemetriaEvento[telemetriaFaixa];
+            telemetriaSlot := telemetriaEvento[telemetriaFaixa + 1];
+            if telemetriaSlot >= 0 then
+            begin
+              if telemetriaEscolha < 0 then
+                telemetriaEscolha := telemetriaSlot
+              else if smcEventoConfirmacao[telemetriaSlot] > smcEventoConfirmacao[telemetriaEscolha] then
+                telemetriaEscolha := telemetriaSlot;
+            end;
+            telemetriaCampo := "INTERNO";
+            if telemetriaEscala = 1 then
+              telemetriaCampo := "SWING";
+            telemetriaRuptura[telemetriaEscala] := "RUPTURA_" + telemetriaCampo + "=SEM_EVENTO";
+            telemetriaTempoRuptura[telemetriaEscala] := "TEMPO_" + telemetriaCampo + "=SEM_EVENTO";
+            telemetriaTempoResolucao[telemetriaEscala] := "QUALIFICACAO_" + telemetriaCampo + "=SEM_EVENTO";
+            if telemetriaEscolha >= 0 then
+            begin
+              telemetriaTipo := "BOS";
+              if smcEventoBrutoLo[telemetriaEscolha] = -smcEventoBrutoHi[telemetriaEscolha] then
+                telemetriaTipo := "CHOCH";
+              telemetriaRuptura[telemetriaEscala] := "RUPTURA_" + telemetriaCampo + "=" + telemetriaTipo + "_"
+                + TelemetriaDirecao(Round(smcEventoBrutoHi[telemetriaEscolha]))
+                + " | NIVEL=" + FloatToString(smcEventoLo[telemetriaEscolha], telemetriaCasas);
+              telemetriaCodigoEstado := smcEventoQualificacao[telemetriaEscolha];
+              telemetriaTipo := "INDISPONIVEL";
+              if (telemetriaCodigoEstado >= SMCAguardando) and (telemetriaCodigoEstado <= SMCContextoPerdido) then
+                telemetriaTipo := telemetriaRotuloRuptura[telemetriaCodigoEstado];
+              telemetriaRuptura[telemetriaEscala] := telemetriaRuptura[telemetriaEscala] + " | CAUSAL=" + telemetriaTipo;
+              telemetriaLag := CurrentBar - smcEventoPublicacao[telemetriaEscolha];
+              telemetriaTempoRuptura[telemetriaEscala] := "TEMPO_" + telemetriaCampo + "=PUBLICADO | ORIGEM="
+                + TelemetriaCarimbo(smcEventoDataOrigem[telemetriaEscolha], smcEventoHoraOrigem[telemetriaEscolha],
+                  smcEventoOrigem[telemetriaEscolha])
+                + " | CONFIRMADA=" + TelemetriaCarimbo(smcEventoData[telemetriaEscolha],
+                  smcEventoHora[telemetriaEscolha], smcEventoConfirmacao[telemetriaEscolha])
+                + " | PUBLICADA=" + TelemetriaCarimbo(dataCandle[telemetriaLag], horaCandle[telemetriaLag],
+                  smcEventoPublicacao[telemetriaEscolha]);
+              telemetriaResolucao := smcEventoBarraQualificacao[telemetriaEscolha];
+              if telemetriaResolucao >= 0 then
+              begin
+                telemetriaLag := CurrentBar - telemetriaResolucao;
+                telemetriaTempoResolucao[telemetriaEscala] := "QUALIFICACAO_" + telemetriaCampo
+                  + "=RESOLVIDA | RESOLVIDA_EM=" + TelemetriaCarimbo(dataCandle[telemetriaLag], horaCandle[telemetriaLag], telemetriaResolucao)
+                  + " | PUBLICADA=" + TelemetriaCarimbo(dataCandle[telemetriaLag - 1],
+                    horaCandle[telemetriaLag - 1], telemetriaResolucao + 1);
+              end;
+            end;
+          end;
+        end;
+
+        if telemetriaPagina = 0 then
+        begin
+          telemetriaCampo := "DESATIVADO";
+          if calculaPD then
+          begin
+            telemetriaCampo := "SEM_EVENTO";
+            if (topoPD[1] > fundoPD[1]) and (CurrentBar >= 2) then
+              if temTopo[2] and temFundo[2] then
+              begin
+                telemetriaMeioPD := (topoPD[1] + fundoPD[1]) / 2;
+                telemetriaBandaPD := (topoPD[1] - fundoPD[1]) * 0.025;
+                telemetriaCampo := "EQUILIBRIUM";
+                if Close[1] > telemetriaMeioPD + telemetriaBandaPD then
+                  telemetriaCampo := "PREMIUM"
+                else if Close[1] < telemetriaMeioPD - telemetriaBandaPD then
+                  telemetriaCampo := "DISCOUNT";
+              end;
+          end;
+          telemetriaLinhas[5] := "FECHAMENTO=" + FloatToString(Close[1], telemetriaCasas) + " | ZONA=" + telemetriaCampo;
+          telemetriaLinhas[6] := "VIES_SWING=" + TelemetriaDirecao(vies[1]) + " | FLUXO_SWING=" + TelemetriaDirecao(smcFluxo[1]);
+          telemetriaLinhas[7] := "VIES_INTERNO=" + TelemetriaDirecao(viesInterno[1])
+            + " | FLUXO_INTERNO=" + TelemetriaDirecao(smcFluxo[0]);
+          telemetriaLinhas[8] := telemetriaRuptura[1];
+          telemetriaLinhas[9] := telemetriaRuptura[0];
+        end
+        else if telemetriaPagina = 1 then
+        begin
+          for telemetriaFaixa := 1 to 4 do
+          begin
+            telemetriaCampo := "INTERNO";
+            if telemetriaFaixa > 2 then
+              telemetriaCampo := "SWING";
+            if Mod(telemetriaFaixa, 2) = 1 then
+              telemetriaCampo := telemetriaCampo + "_TOPO="
+            else
+              telemetriaCampo := telemetriaCampo + "_FUNDO=";
+            telemetriaLinha := telemetriaFaixa + 4;
+            telemetriaLinhas[telemetriaLinha] := telemetriaCampo + "SEM_EVENTO";
+            telemetriaEscolha := telemetriaEvento[telemetriaFaixa];
+            if telemetriaEscolha >= 0 then
+            begin
+              telemetriaLag := CurrentBar - smcEventoPublicacao[telemetriaEscolha];
+              telemetriaLinhas[telemetriaLinha] := telemetriaCampo
+                + FloatToString(smcEventoLo[telemetriaEscolha], telemetriaCasas)
+                + " | ORIGEM=" + TelemetriaCarimbo(smcEventoDataOrigem[telemetriaEscolha],
+                  smcEventoHoraOrigem[telemetriaEscolha], smcEventoOrigem[telemetriaEscolha])
+                + " | CONFIRMADO=" + TelemetriaCarimbo(smcEventoData[telemetriaEscolha],
+                  smcEventoHora[telemetriaEscolha], smcEventoConfirmacao[telemetriaEscolha])
+                + " | PUBLICADO=" + TelemetriaCarimbo(dataCandle[telemetriaLag], horaCandle[telemetriaLag],
+                  smcEventoPublicacao[telemetriaEscolha]);
+            end;
+          end;
+          telemetriaLinhas[9] := telemetriaRuptura[1];
+          telemetriaLinhas[10] := telemetriaTempoRuptura[1];
+          telemetriaLinhas[11] := telemetriaTempoResolucao[1];
+          telemetriaLinhas[12] := telemetriaRuptura[0];
+          telemetriaLinhas[13] := telemetriaTempoRuptura[0];
+          telemetriaLinhas[14] := telemetriaTempoResolucao[0];
+          for telemetriaEscala := 0 to 1 do
+          begin
+            telemetriaCampo := "PROTECAO_INTERNA=";
+            if telemetriaEscala = 1 then
+              telemetriaCampo := "PROTECAO_SWING=";
+            telemetriaLinhas[15 + telemetriaEscala] := telemetriaCampo + "SEM_EVENTO";
+            if smcProtecaoConfirmacao[telemetriaEscala] >= 0 then
+            begin
+              telemetriaLag := CurrentBar - smcProtecaoOrigem[telemetriaEscala];
+              telemetriaLinhas[15 + telemetriaEscala] := telemetriaCampo
+                + FloatToString(smcProtecaoPreco[telemetriaEscala], telemetriaCasas)
+                + " | PIVO=" + TelemetriaCarimbo(dataCandle[telemetriaLag], horaCandle[telemetriaLag],
+                  smcProtecaoOrigem[telemetriaEscala]);
+            end;
+          end;
+        end;
+
+        if (telemetriaPagina = 0) or (telemetriaPagina = 2) then
+        begin
+          telemetriaLinhas[10] := "POI=SEM_EVENTO";
+          telemetriaRegistro := -1;
+          // Priorizar a zona ativa em cada familia, com o ultimo registro como diagnostico.
+          for telemetriaGrupo := 1 to 6 do
+          begin
+            telemetriaEscolha := -1;
+            telemetriaMomento := -1;
+            telemetriaZonaAtiva := False;
+            telemetriaExtra := "";
+            telemetriaTipo := "SEM_EVENTO";
+            telemetriaID := "";
+            if telemetriaGrupo <= 3 then
+            begin
+              telemetriaCampo := "OB_INTERNO";
+              if telemetriaGrupo = 2 then
+                telemetriaCampo := "OB_SWING"
+              else if telemetriaGrupo = 3 then
+                telemetriaCampo := "FVG";
+              telemetriaFaixa := 7 + 2 * telemetriaGrupo;
+              telemetriaFimFaixa := telemetriaFaixa + 1;
+              if ((telemetriaGrupo = 1) and not calculaOBInterno)
+                or ((telemetriaGrupo = 2) and not calculaOBSwing)
+                or ((telemetriaGrupo = 3) and not calculaFVG) then
+                telemetriaTipo := "DESATIVADO"
+              else
+                for telemetriaLado := telemetriaFaixa to telemetriaFimFaixa do
+                begin
+                  telemetriaBase := SMCBaseHistorico + (telemetriaLado - 1) * SMCCapacidade;
+                  for telemetriaSlot := telemetriaBase to telemetriaBase + smcUsados[telemetriaLado] - 1 do
+                    if smcEventoDadosValidos[telemetriaSlot]
+                      and ((smcEventoEstado[telemetriaSlot] = SMCAtivo) or (smcEventoNascimento[telemetriaSlot] = smcEventoConfirmacao[telemetriaSlot])) then
+                      if TelemetriaPriorizaZona(smcEventoEstado[telemetriaSlot] = SMCAtivo,
+                        smcEventoPublicacao[telemetriaSlot], telemetriaZonaAtiva, telemetriaMomento) then
+                      begin
+                        telemetriaEscolha := telemetriaSlot;
+                        telemetriaMomento := smcEventoPublicacao[telemetriaSlot];
+                        telemetriaZonaAtiva := smcEventoEstado[telemetriaSlot] = SMCAtivo;
+                      end;
+                end;
+              if telemetriaEscolha >= 0 then
+              begin
+                telemetriaTipo := "DESCARTADO";
+                if telemetriaZonaAtiva then
+                  telemetriaTipo := "ATIVO"
+                else if smcEventoEstado[telemetriaEscolha] = SMCMitigado then
+                  telemetriaTipo := "MITIGADO"
+                else if smcEventoEstado[telemetriaEscolha] = SMCRejeitado then
+                  telemetriaTipo := "REJEITADO";
+                telemetriaID := FloatToString(smcEventoFaixa[telemetriaEscolha], 0) + "_"
+                  + FloatToString(smcEventoNascimento[telemetriaEscolha], 0);
+                telemetriaZonaLo := smcEventoLo[telemetriaEscolha];
+                telemetriaZonaHi := smcEventoHi[telemetriaEscolha];
+                if qualidadeCalcula and (qualidadeAtivacao[telemetriaEscolha] = smcEventoNascimento[telemetriaEscolha]) then
+                  telemetriaExtra := " | VISITAS=" + FloatToString(qualidadeVisitas[telemetriaEscolha], 0)
+                    + " | MITIGACAO_PCT=" + FloatToString(qualidadeMitigacao[telemetriaEscolha], 0)
+                    + " | DISP_ATR=" + TelemetriaEvidencia(qualidadeDisp[telemetriaEscolha], 2)
+                    + " | RVOL_IMPULSO=" + TelemetriaEvidencia(qualidadeVolume[telemetriaEscolha], 2);
+              end;
+            end
+            else if telemetriaGrupo = 4 then
+            begin
+              telemetriaCampo := "FLIP";
+              if not flipCalcula then
+                telemetriaTipo := "DESATIVADO";
+              if poiCalcula then
+                for telemetriaLado := 1 to 12 do
+                begin
+                  telemetriaBase := (telemetriaLado - 1) * FlipCapacidade;
+                  for telemetriaSlot := telemetriaBase to telemetriaBase + poiUsados[telemetriaLado] - 1 do
+                    if TelemetriaPriorizaZona(poiFimZona[telemetriaSlot] < 0,
+                      poiPublicacao[telemetriaSlot], telemetriaZonaAtiva, telemetriaMomento) then
+                    begin
+                      telemetriaEscolha := telemetriaSlot;
+                      telemetriaMomento := poiPublicacao[telemetriaSlot];
+                      telemetriaZonaAtiva := poiFimZona[telemetriaSlot] < 0;
+                    end;
+                end;
+              if telemetriaEscolha >= 0 then
+              begin
+                telemetriaCodigoEstado := poiEstado[telemetriaEscolha];
+                telemetriaTipo := "INDISPONIVEL";
+                if (telemetriaCodigoEstado >= POIAguardaSaida) and (telemetriaCodigoEstado <= POIEncerrada) then
+                  telemetriaTipo := telemetriaRotuloZona[telemetriaCodigoEstado];
+                telemetriaID := FloatToString(poiID[telemetriaEscolha], 0);
+                telemetriaZonaLo := poiLoZona[telemetriaEscolha] * smcTick;
+                telemetriaZonaHi := poiHiZona[telemetriaEscolha] * smcTick;
+                telemetriaExtra := " | VISITAS=" + FloatToString(poiVisitas[telemetriaEscolha], 0)
+                  + " | MITIGACAO_PCT=" + FloatToString(poiProfundidade[telemetriaEscolha] * 100, 0);
+              end
+              else if flipCalcula then
+              begin
+                // O Flip estrutural tem nivel proprio mesmo quando nenhuma faixa foi admitida.
+                for telemetriaLado := 1 to 4 do
+                begin
+                  telemetriaBase := (telemetriaLado - 1) * FlipCapacidade;
+                  for telemetriaSlot := telemetriaBase to telemetriaBase + flipUsados[telemetriaLado] - 1 do
+                    if flipEventoPublicacao[telemetriaSlot] > telemetriaMomento then
+                    begin
+                      telemetriaEscolha := telemetriaSlot;
+                      telemetriaMomento := flipEventoPublicacao[telemetriaSlot];
+                    end;
+                end;
+                if telemetriaEscolha >= 0 then
+                begin
+                  telemetriaTipo := "SEM_FAIXA";
+                  if flipEventoFalha[telemetriaEscolha] >= 0 then
+                    telemetriaTipo := "INVALIDADO";
+                  telemetriaID := "E_" + FloatToString(1 + Floor(telemetriaEscolha / FlipCapacidade), 0)
+                    + "_" + FloatToString(flipEventoConfirmacao[telemetriaEscolha], 0);
+                  telemetriaZonaLo := flipEventoNivel[telemetriaEscolha];
+                  telemetriaZonaHi := telemetriaZonaLo;
+                end;
+              end;
+            end
+            else if telemetriaGrupo = 5 then
+            begin
+              telemetriaCampo := "BREAKER";
+              if not bbRevCalcula then
+                telemetriaTipo := "DESATIVADO"
+              else
+                for telemetriaLado := 1 to 4 do
+                begin
+                  telemetriaBase := (telemetriaLado - 1) * BBCapacidade;
+                  for telemetriaSlot := telemetriaBase to telemetriaBase + bbZonaUsados[telemetriaLado] - 1 do
+                    if TelemetriaPriorizaZona(bbZonaFim[telemetriaSlot] < 0,
+                      bbZonaPublicacao[telemetriaSlot], telemetriaZonaAtiva, telemetriaMomento) then
+                    begin
+                      telemetriaEscolha := telemetriaSlot;
+                      telemetriaMomento := bbZonaPublicacao[telemetriaSlot];
+                      telemetriaZonaAtiva := bbZonaFim[telemetriaSlot] < 0;
+                    end;
+                end;
+              if telemetriaEscolha >= 0 then
+              begin
+                telemetriaCodigoEstado := bbZonaEstado[telemetriaEscolha];
+                telemetriaTipo := "INDISPONIVEL";
+                if (telemetriaCodigoEstado >= POIAguardaSaida) and (telemetriaCodigoEstado <= POIEncerrada) then
+                  telemetriaTipo := telemetriaRotuloZona[telemetriaCodigoEstado];
+                telemetriaID := FloatToString(bbZonaOB[telemetriaEscolha], 0);
+                telemetriaZonaLo := bbZonaLo[telemetriaEscolha];
+                telemetriaZonaHi := bbZonaHi[telemetriaEscolha];
+                telemetriaExtra := " | VISITAS=" + FloatToString(bbZonaVisitas[telemetriaEscolha], 0)
+                  + " | MITIGACAO_PCT=" + FloatToString(bbZonaProfundidade[telemetriaEscolha] * 100, 0)
+                  + " | SCORE=" + FloatToString(bbZonaScore13[telemetriaEscolha], 0);
+              end;
+            end
+            else
+            begin
+              telemetriaCampo := "UNICORN";
+              if not unicornCalcula then
+                telemetriaTipo := "DESATIVADO"
+              else
+                for telemetriaSlot := 0 to BBUltimo do
+                  if unicornConfirmacao[telemetriaSlot] >= 0 then
+                    if TelemetriaPriorizaZona(unicornFim[telemetriaSlot] < 0,
+                      unicornConfirmacao[telemetriaSlot] + 1, telemetriaZonaAtiva, telemetriaMomento) then
+                    begin
+                      telemetriaEscolha := telemetriaSlot;
+                      telemetriaMomento := unicornConfirmacao[telemetriaSlot] + 1;
+                      telemetriaZonaAtiva := unicornFim[telemetriaSlot] < 0;
+                    end;
+              if telemetriaEscolha >= 0 then
+              begin
+                telemetriaTipo := "ENCERRADO";
+                if telemetriaZonaAtiva then
+                  telemetriaTipo := "ATIVO";
+                telemetriaID := FloatToString(unicornBBID[telemetriaEscolha], 0) + "_"
+                  + FloatToString(unicornFVGBarra[telemetriaEscolha], 0);
+                telemetriaZonaLo := unicornZonaLo[telemetriaEscolha];
+                telemetriaZonaHi := unicornZonaHi[telemetriaEscolha];
+              end;
+            end;
+
+            telemetriaZona := telemetriaCampo + "=" + telemetriaTipo;
+            if telemetriaID <> "" then
+            begin
+              telemetriaZona := telemetriaCampo + "=" + telemetriaID
+                + " | LO=" + FloatToString(telemetriaZonaLo, telemetriaCasas)
+                + " | HI=" + FloatToString(telemetriaZonaHi, telemetriaCasas) + " | ESTADO=" + telemetriaTipo;
+              if (telemetriaPagina = 0) and telemetriaZonaAtiva and (telemetriaMomento > telemetriaRegistro) then
+              begin
+                telemetriaRegistro := telemetriaMomento;
+                telemetriaLinhas[10] := "POI=" + telemetriaCampo + "_" + telemetriaID
+                  + " | LO=" + FloatToString(telemetriaZonaLo, telemetriaCasas)
+                  + " | HI=" + FloatToString(telemetriaZonaHi, telemetriaCasas) + " | ESTADO=" + telemetriaTipo;
+              end;
+              telemetriaZona := telemetriaZona + telemetriaExtra;
+            end;
+            if telemetriaPagina = 2 then
+              telemetriaLinhas[4 + telemetriaGrupo] := telemetriaZona;
+          end;
+
+          telemetriaCaptura := "CAPTURA=DESATIVADO";
+          telemetriaCapturaSlot := -1;
+          telemetriaCapturaPublicacao := -1;
+          telemetriaNivelLQ[1] := -1;
+          telemetriaNivelLQ[2] := -1;
+          for telemetriaGrupo := 1 to 6 do
+            telemetriaSessao[telemetriaGrupo] := -1;
+          if lqPublico or mapaCalcula then
+          begin
+            telemetriaCaptura := "CAPTURA=SEM_EVENTO";
+            // Particoes 3/4 sao privadas do Breaker. A referencia e o fechamento de t.
+            for telemetriaLado := 1 to 6 do
+              if ((telemetriaLado <= 2) and lqPublico) or ((telemetriaLado >= 5) and mapaCalcula) then
+              begin
+                telemetriaGrupo := 1 + Mod(telemetriaLado - 1, 2);
+                telemetriaBase := (telemetriaLado - 1) * LQCapacidadeNiveis;
+                for telemetriaSlot := telemetriaBase to telemetriaBase + lqTotalNiveis[telemetriaLado] - 1 do
+                begin
+                  if (telemetriaPagina = 2) and (lqEstado[telemetriaSlot] = LQAtivo) then
+                  begin
+                    telemetriaMomento := lqTicks[telemetriaSlot] - smcFechamentoTicks;
+                    if ((telemetriaGrupo = 1) and (telemetriaMomento > 0))
+                      or ((telemetriaGrupo = 2) and (telemetriaMomento < 0)) then
+                    begin
+                      telemetriaEscolha := telemetriaNivelLQ[telemetriaGrupo];
+                      if telemetriaEscolha < 0 then
+                        telemetriaNivelLQ[telemetriaGrupo] := telemetriaSlot
+                      else if Abs(telemetriaMomento) < Abs(lqTicks[telemetriaEscolha] - smcFechamentoTicks) then
+                        telemetriaNivelLQ[telemetriaGrupo] := telemetriaSlot;
+                    end;
+                    if telemetriaLado >= 5 then
+                    begin
+                      telemetriaFonteLQ := lqPrimeiraFonte[telemetriaSlot];
+                      while telemetriaFonteLQ >= 0 do
+                      begin
+                        if (lqFonteFim[telemetriaFonteLQ] < 0) and (lqFonteTipo[telemetriaFonteLQ] >= LQDiaAnterior)
+                          and (lqFonteTipo[telemetriaFonteLQ] <= LQAbertura) then
+                        begin
+                          telemetriaNivelFonte := 2 * (lqFonteTipo[telemetriaFonteLQ] - LQDiaAnterior) + telemetriaGrupo;
+                          telemetriaSessao[telemetriaNivelFonte] := telemetriaSlot;
+                        end;
+                        telemetriaFonteLQ := lqFonteProxima[telemetriaFonteLQ];
+                      end;
+                    end;
+                  end;
+                  telemetriaTipo := "";
+                  telemetriaMomento := lqPublicacao[telemetriaSlot];
+                  if lqEstado[telemetriaSlot] = LQGrab then
+                    telemetriaTipo := "GRAB"
+                  else if (lqDesfecho[telemetriaSlot] = LQSweep) or (lqDesfecho[telemetriaSlot] = LQStopHunt) then
+                  begin
+                    telemetriaTipo := "SWEEP";
+                    if lqDesfecho[telemetriaSlot] = LQStopHunt then
+                      telemetriaTipo := "STOP_HUNT";
+                    telemetriaMomento := lqPublicacaoDesfecho[telemetriaSlot];
+                  end;
+                  if (telemetriaTipo <> "") and (telemetriaMomento >= 0) and (lqEstado[telemetriaSlot] <> LQLivre) then
+                    if (telemetriaMomento > telemetriaCapturaPublicacao)
+                      or ((telemetriaMomento = telemetriaCapturaPublicacao)
+                        and (lqID[telemetriaSlot] > telemetriaCapturaID)) then
+                    begin
+                      telemetriaCapturaSlot := telemetriaSlot;
+                      telemetriaCapturaPublicacao := telemetriaMomento;
+                      telemetriaCapturaID := lqID[telemetriaSlot];
+                      telemetriaCaptura := "CAPTURA=" + telemetriaTipo + "_SSL";
+                      if telemetriaGrupo = 1 then
+                        telemetriaCaptura := "CAPTURA=" + telemetriaTipo + "_BSL";
+                    end;
+                end;
+              end;
+            if telemetriaCapturaSlot >= 0 then
+            begin
+              telemetriaLag := CurrentBar - telemetriaCapturaPublicacao;
+              telemetriaCaptura := telemetriaCaptura + " | ID=" + FloatToString(lqID[telemetriaCapturaSlot], 0)
+                + " | PRECO=" + FloatToString(lqTicks[telemetriaCapturaSlot] * smcTick, telemetriaCasas)
+                + " | PUBLICADA=" + TelemetriaCarimbo(dataCandle[telemetriaLag], horaCandle[telemetriaLag],
+                  telemetriaCapturaPublicacao);
+            end;
+          end;
+
+          if telemetriaPagina = 0 then
+            telemetriaLinhas[11] := telemetriaCaptura
+          else
+          begin
+            telemetriaLinhas[11] := "IDM=DESATIVADO";
+            if idmCalcula then
+            begin
+              telemetriaLinhas[11] := "IDM=SEM_EVENTO";
+              telemetriaMomento := -1;
+              telemetriaEscolha := -1;
+              for telemetriaLado := 1 to IDMParticoes do
+              begin
+                telemetriaBase := (telemetriaLado - 1) * IDMCapacidade;
+                for telemetriaSlot := telemetriaBase to telemetriaBase + idmUsados[telemetriaLado] - 1 do
+                  if (idmEstado[telemetriaSlot] = IDMAtivo) and (idmPublicacao[telemetriaSlot] > telemetriaMomento) then
+                  begin
+                    telemetriaEscolha := telemetriaSlot;
+                    telemetriaMomento := idmPublicacao[telemetriaSlot];
+                  end;
+              end;
+              if telemetriaEscolha >= 0 then
+                telemetriaLinhas[11] := "IDM=" + FloatToString(idmID[telemetriaEscolha], 0)
+                  + " | PRECO=" + FloatToString(idmNivel[telemetriaEscolha], telemetriaCasas) + " | ESTADO=ATIVO";
+            end;
+            for telemetriaGrupo := 1 to 2 do
+            begin
+              telemetriaCampo := "BSL=";
+              if telemetriaGrupo = 2 then
+                telemetriaCampo := "SSL=";
+              telemetriaTipo := "DESATIVADO";
+              if lqPublico or mapaCalcula then
+                telemetriaTipo := "SEM_EVENTO";
+              telemetriaLinhas[11 + telemetriaGrupo] := telemetriaCampo + telemetriaTipo;
+              telemetriaEscolha := telemetriaNivelLQ[telemetriaGrupo];
+              if telemetriaEscolha >= 0 then
+              begin
+                telemetriaLinhas[11 + telemetriaGrupo] := telemetriaCampo + FloatToString(lqID[telemetriaEscolha], 0)
+                  + " | PRECO=" + FloatToString(lqTicks[telemetriaEscolha] * smcTick, telemetriaCasas)
+                  + " | DIST_TICKS=" + FloatToString(Abs(lqTicks[telemetriaEscolha] - smcFechamentoTicks), 0);
+                if mapaCalcula then
+                  telemetriaLinhas[11 + telemetriaGrupo] := telemetriaLinhas[11 + telemetriaGrupo]
+                    + " | VISITAS=" + FloatToString(mapaVisitas[telemetriaEscolha], 0)
+                    + " | RVOL_VISITA=" + TelemetriaEvidencia(mapaPicoRVOL[telemetriaEscolha], 2);
+              end;
+            end;
+            telemetriaCalendario := "CALENDARIO=DESATIVADO";
+            if mapaCalcula then
+            begin
+              telemetriaCalendario := "CALENDARIO=INDISPONIVEL";
+              if lqSessaoValida then
+              begin
+                telemetriaCalendario := "CALENDARIO=ATIVO";
+                for telemetriaGrupo := 1 to 6 do
+                begin
+                  telemetriaCampo := "PDH";
+                  if telemetriaGrupo = 2 then
+                    telemetriaCampo := "PDL"
+                  else if telemetriaGrupo = 3 then
+                    telemetriaCampo := "PWH"
+                  else if telemetriaGrupo = 4 then
+                    telemetriaCampo := "PWL"
+                  else if telemetriaGrupo = 5 then
+                    telemetriaCampo := "ORH"
+                  else if telemetriaGrupo = 6 then
+                    telemetriaCampo := "ORL";
+                  telemetriaTipo := "SEM_EVENTO";
+                  telemetriaEscolha := telemetriaSessao[telemetriaGrupo];
+                  if telemetriaEscolha >= 0 then
+                    telemetriaTipo := FloatToString(lqTicks[telemetriaEscolha] * smcTick, telemetriaCasas);
+                  telemetriaCalendario := telemetriaCalendario + " | " + telemetriaCampo + "=" + telemetriaTipo;
+                end;
+              end;
+            end;
+            telemetriaLinhas[14] := telemetriaCalendario;
+            telemetriaLinhas[15] := telemetriaCaptura;
+          end;
+        end;
+
+        if (telemetriaPagina = 0) or (telemetriaPagina = 3) then
+        begin
+          telemetriaVWAPNome[1] := "BOS";
+          telemetriaVWAPNome[2] := "SWEEP";
+          telemetriaVWAPNome[3] := "SWING";
+          for vwapTipo := 1 to 3 do
+          begin
+            telemetriaCampo := "DESATIVADO";
+            telemetriaTipo := "DESATIVADO";
+            if vwapCalcula then
+            begin
+              telemetriaCampo := telemetriaVWAPEstado[vwapTipo];
+              if vwapHabilitada[vwapTipo] then
+                telemetriaTipo := "SEM_ANCORA";
+              if telemetriaCampo = "VALIDO" then
+                telemetriaCampo := FloatToString(telemetriaVWAPValor[vwapTipo], telemetriaVWAPCasas)
+                  + " | CANDLE=" + TelemetriaRelacao(Low[1], High[1], telemetriaVWAPValor[vwapTipo], telemetriaToleranciaVWAP)
+                  + " | FECHAMENTO=" + TelemetriaRelacao(Close[1], Close[1], telemetriaVWAPValor[vwapTipo], telemetriaToleranciaVWAP);
+            end;
+            if telemetriaPagina = 0 then
+              telemetriaLinhas[11 + vwapTipo] := "VWAP_" + telemetriaVWAPNome[vwapTipo] + "=" + telemetriaCampo
+            else
+            begin
+              telemetriaLinhas[3 + 2 * vwapTipo] := "VWAP_" + telemetriaVWAPNome[vwapTipo] + "=" + telemetriaCampo;
+              telemetriaLinhas[4 + 2 * vwapTipo] := "ANCORA_" + telemetriaVWAPNome[vwapTipo] + "=" + telemetriaTipo;
+              if vwapCalcula and vwapHabilitada[vwapTipo] and (telemetriaVWAPOrigem[vwapTipo] >= 0) then
+              begin
+                telemetriaLag := CurrentBar - telemetriaVWAPOrigem[vwapTipo];
+                telemetriaCarimboOrigem := TelemetriaCarimbo(dataCandle[telemetriaLag], horaCandle[telemetriaLag],
+                  telemetriaVWAPOrigem[vwapTipo]);
+                telemetriaLag := CurrentBar - telemetriaVWAPConhecida[vwapTipo];
+                telemetriaCarimboPublicacao := TelemetriaCarimbo(dataCandle[telemetriaLag], horaCandle[telemetriaLag],
+                  telemetriaVWAPConhecida[vwapTipo]);
+                telemetriaLinhas[4 + 2 * vwapTipo] := "ANCORA_" + telemetriaVWAPNome[vwapTipo] + "=ATIVA | ORIGEM="
+                  + telemetriaCarimboOrigem + " | PUBLICADA=" + telemetriaCarimboPublicacao;
+              end;
+            end;
+          end;
+        end;
+      end;
+      telemetriaBarra := CurrentBar;
+    end;
+    PlotText(telemetriaLinhas[1], clAqua, 3, telemetriaFonte, telemetriaTopo);
+    PlotText(telemetriaLinhas[2], clWhite, 3, telemetriaFonte, telemetriaTopo - 1 * telemetriaPasso);
+    PlotText(telemetriaLinhas[3], clWhite, 3, telemetriaFonte, telemetriaTopo - 2 * telemetriaPasso);
+    PlotText(telemetriaLinhas[4], clWhite, 3, telemetriaFonte, telemetriaTopo - 3 * telemetriaPasso);
+    if telemetriaLinhas[5] <> "" then
+      PlotText(telemetriaLinhas[5], clWhite, 3, telemetriaFonte, telemetriaTopo - 4 * telemetriaPasso);
+    if telemetriaLinhas[6] <> "" then
+      PlotText(telemetriaLinhas[6], clWhite, 3, telemetriaFonte, telemetriaTopo - 5 * telemetriaPasso);
+    if telemetriaLinhas[7] <> "" then
+      PlotText(telemetriaLinhas[7], clWhite, 3, telemetriaFonte, telemetriaTopo - 6 * telemetriaPasso);
+    if telemetriaLinhas[8] <> "" then
+      PlotText(telemetriaLinhas[8], clWhite, 3, telemetriaFonte, telemetriaTopo - 7 * telemetriaPasso);
+    if telemetriaLinhas[9] <> "" then
+      PlotText(telemetriaLinhas[9], clWhite, 3, telemetriaFonte, telemetriaTopo - 8 * telemetriaPasso);
+    if telemetriaLinhas[10] <> "" then
+      PlotText(telemetriaLinhas[10], clWhite, 3, telemetriaFonte, telemetriaTopo - 9 * telemetriaPasso);
+    if telemetriaLinhas[11] <> "" then
+      PlotText(telemetriaLinhas[11], clWhite, 3, telemetriaFonte, telemetriaTopo - 10 * telemetriaPasso);
+    if telemetriaLinhas[12] <> "" then
+      PlotText(telemetriaLinhas[12], clWhite, 3, telemetriaFonte, telemetriaTopo - 11 * telemetriaPasso);
+    if telemetriaLinhas[13] <> "" then
+      PlotText(telemetriaLinhas[13], clWhite, 3, telemetriaFonte, telemetriaTopo - 12 * telemetriaPasso);
+    if telemetriaLinhas[14] <> "" then
+      PlotText(telemetriaLinhas[14], clWhite, 3, telemetriaFonte, telemetriaTopo - 13 * telemetriaPasso);
+    if telemetriaLinhas[15] <> "" then
+      PlotText(telemetriaLinhas[15], clWhite, 3, telemetriaFonte, telemetriaTopo - 14 * telemetriaPasso);
+    if telemetriaLinhas[16] <> "" then
+      PlotText(telemetriaLinhas[16], clWhite, 3, telemetriaFonte, telemetriaTopo - 15 * telemetriaPasso);
+  end;
 end;
