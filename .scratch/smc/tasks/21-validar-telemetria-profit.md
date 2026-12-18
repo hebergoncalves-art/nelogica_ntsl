@@ -2,6 +2,8 @@
 
 Status: ready-for-human
 
+Para a revisão com fonte 10 e resumo compacto, usar a [tarefa 23](23-validar-legibilidade-profit.md).
+
 Depende da [tarefa 20](20-telemetria-candle-fechado.md). O usuário opera o Editor de Estratégias e o Replay.
 
 1. Colar a variante `smc-telemetria-indicador-r2.ntsl`, gerada com `exportar-smc-profit.ps1 -Tipo Indicador`, em uma estratégia de indicador. Usar **Verificar Sintaxe** e registrar o resultado. No WIN de 5 minutos, usar `ModoFaixaOB=0`, `MostrarTelemetria=True` e ativar as três VWAPs. Conferir fonte e margem direita em dois níveis de zoom, as quatro páginas e a remoção do bloco ao desligar a opção. Verificar que as linhas do bloco antigo desaparecem na virada. Guardar uma captura de cada página legível em tamanho normal.

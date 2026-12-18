@@ -1,0 +1,516 @@
+const
+  PeriodoATR = 14;
+  PregoesReferencia = 10;
+  MinAmostras = 20;
+  MinPregoes = 5;
+  MinutosFaixa = 30;
+  LimiteBusca = 15840;
+  CapacidadeLado = 300;
+  EstadoIndisponivel = 0;
+  EstadoNeutro = 1;
+  EstadoPressaoBaixa = 2;
+  EstadoDivergencia = 3;
+  EstadoBaixa = 4;
+  EstadoModerada = 5;
+  EstadoAlta = 6;
+  MotivoOK = 0;
+  MotivoConfig = 1;
+  MotivoPeriodo = 2;
+  MotivoHorario = 3;
+  MotivoPreco = 4;
+  MotivoAgressao = 5;
+  MotivoReferencia = 6;
+  MotivoATR = 7;
+  MotivoPressao = 8;
+
+input
+  MinDeltaPct(20.0);
+  IntensidadeMin(0.5);
+  IntensidadeForte(1.5);
+  EficienciaBaixa(0.25);
+  EficienciaAlta(0.75);
+  MaxDeslocAbsATR(0.5);
+  MostrarPainel(True);
+  TamanhoFontePainel(10);
+  RecuoPainelBarras(64);
+  ModoDesenhoPainel(0);
+  CorTextoPainel(clWhite);
+  CorCabecalhoPainel(clAqua);
+
+var
+  graficoValido, configValida, horarioValido, precoValido, fluxoValido : Boolean;
+  atrRefValido, refValida, intensidadeValida, eficienciaValida, possivelAbsorcao : Boolean;
+  dataBarra, horaBarra, minutoBarra, faixaBarra, periodoGrafico, tipoGrafico : Integer;
+  sessaoBarra, barrasSessao, lado, cor, estado, motivo : Integer;
+  compra, venda, delta, deltaPct, intensidade, deslocamento, eficiencia, fechamentoBarra : Float;
+  atrAtual, atrRef, somaTR, trAtual : Float;
+  amostrasATR : Integer;
+  medianaCompra, medianaVenda, medianaRef : Float;
+  nCompra, nVenda, diasCompra, diasVenda, nRef, diasRef : Integer;
+  refLag, refFora, refMinSessao, refDiaCompra, refDiaVenda : Integer;
+  refLado, refInicio, refTotal, refOrdem, refAnterior, refDestino : Integer;
+  refValor, refMediana : Float;
+  amostra : array[0..599] of Float;
+  painelFonte, painelRecuo, painelLag, painelJanela : Integer;
+  painelInicioDia, painelInicioHora, painelFimDia, painelFimHora : Integer;
+  painelMax, painelMin, painelPasso, painelTopo : Float;
+  painelTemSegmento : Boolean;
+  painelLinhas : array[1..9] of String;
+
+function Numero(Valor : Float; Casas : Integer; Disponivel : Boolean; Sinal : Boolean) : String;
+begin
+  Result := "NA";
+  if Disponivel then
+  begin
+    Result := FloatToString(Valor, Casas);
+    if Sinal and (Valor > 0) then
+      Result := "+" + Result;
+  end;
+end;
+
+function Carimbo(Dia : Integer; Hora : Integer) : String;
+begin
+  Result := "NA";
+  if (Dia > 0) and (Hora >= 0) and (Hora <= 2359) and (Mod(Hora, 100) < 60) then
+  begin
+    Result := FloatToString(Dia + 19000000, 0) + "T";
+    if Hora < 1000 then
+      Result := Result + "0";
+    if Hora < 100 then
+      Result := Result + "0";
+    if Hora < 10 then
+      Result := Result + "0";
+    Result := Result + FloatToString(Hora, 0);
+  end;
+end;
+
+function TextoLado(LadoAgressor : Integer; Disponivel : Boolean) : String;
+begin
+  Result := "NA";
+  if Disponivel then
+  begin
+    Result := "0";
+    if LadoAgressor = 1 then
+      Result := "C"
+    else if LadoAgressor = -1 then
+      Result := "V";
+  end;
+end;
+
+function TextoEstado(Codigo : Integer) : String;
+begin
+  Result := "INDISPONIVEL";
+  if Codigo = 1 then
+    Result := "NEUTRO"
+  else if Codigo = 2 then
+    Result := "PRESSAO_BAIXA"
+  else if Codigo = 3 then
+    Result := "DIVERGENCIA"
+  else if Codigo = 4 then
+    Result := "BAIXA"
+  else if Codigo = 5 then
+    Result := "MODERADA"
+  else if Codigo = 6 then
+    Result := "ALTA";
+end;
+
+function TextoMotivo(Codigo : Integer) : String;
+begin
+  Result := "OK";
+  if Codigo = 1 then
+    Result := "CONFIG_INVALIDA"
+  else if Codigo = 2 then
+    Result := "PERIODO_INCOMPATIVEL"
+  else if Codigo = 3 then
+    Result := "SEM_HORARIO"
+  else if Codigo = 4 then
+    Result := "SEM_PRECO"
+  else if Codigo = 5 then
+    Result := "SEM_AGRESSAO"
+  else if Codigo = 6 then
+    Result := "REF_INSUF"
+  else if Codigo = 7 then
+    Result := "ATR_INSUF"
+  else if Codigo = 8 then
+    Result := "FILTRO_PRESSAO";
+end;
+
+function TextoAbsorcao(Candidato : Boolean; Disponivel : Boolean) : String;
+begin
+  Result := "NA";
+  if Disponivel then
+  begin
+    Result := "NAO";
+    if Candidato then
+      Result := "SIM";
+  end;
+end;
+
+begin
+  periodoGrafico := GraphicOffset();
+  tipoGrafico := GraphicInterval();
+  graficoValido := (tipoGrafico = itMinute) and ((periodoGrafico = 1) or (periodoGrafico = 5));
+  configValida := (MinDeltaPct >= 0) and (MinDeltaPct <= 100) and (IntensidadeMin > 0)
+    and (IntensidadeForte >= IntensidadeMin) and (EficienciaBaixa >= 0)
+    and (EficienciaAlta > EficienciaBaixa) and (MaxDeslocAbsATR >= 0);
+  dataBarra := Date;
+  horaBarra := Time;
+  fechamentoBarra := Close;
+  minutoBarra := Floor(horaBarra / 100) * 60 + Mod(horaBarra, 100);
+  faixaBarra := Floor(minutoBarra / MinutosFaixa);
+  horarioValido := (dataBarra > 0) and (horaBarra >= 0) and (horaBarra <= 2359)
+    and (Mod(horaBarra, 100) < 60);
+  precoValido := (Low > 0) and (High >= Low) and (Open >= Low) and (Open <= High)
+    and (Close >= Low) and (Close <= High);
+  compra := AgressionVolBuy;
+  venda := AgressionVolSell;
+  fluxoValido := graficoValido and (compra >= 0) and (venda >= 0) and ((compra + venda) > 0);
+  delta := 0;
+  deltaPct := 0;
+  lado := 0;
+  if fluxoValido then
+  begin
+    delta := compra - venda;
+    deltaPct := 100 * delta / (compra + venda);
+    if delta > 0 then
+      lado := 1
+    else if delta < 0 then
+      lado := -1;
+  end;
+
+  // Cada estado por barra deriva da série anterior. Reavaliações não somam o candle duas vezes.
+  sessaoBarra := 1;
+  barrasSessao := 1;
+  if CurrentBar > 0 then
+  begin
+    sessaoBarra := sessaoBarra[1];
+    if dataBarra = dataBarra[1] then
+      barrasSessao := barrasSessao[1] + 1
+    else
+      sessaoBarra := sessaoBarra + 1;
+  end;
+
+  amostrasATR := 0;
+  somaTR := 0;
+  atrAtual := 0;
+  atrRef := 0;
+  atrRefValido := False;
+  if graficoValido and horarioValido and precoValido then
+  begin
+    trAtual := High - Low;
+    if CurrentBar > 0 then
+    begin
+      if precoValido[1] and horarioValido[1] and ((dataBarra <> dataBarra[1])
+        or (minutoBarra = minutoBarra[1] + periodoGrafico)) then
+      begin
+        // Na abertura, o TR começa na faixa do candle e exclui o gap noturno.
+        if dataBarra = dataBarra[1] then
+          trAtual := Max(trAtual, Max(Abs(High - fechamentoBarra[1]), Abs(Low - fechamentoBarra[1])));
+        amostrasATR := amostrasATR[1];
+        somaTR := somaTR[1];
+        atrAtual := atrAtual[1];
+        if (amostrasATR = PeriodoATR) and (atrAtual > 0) then
+        begin
+          atrRef := atrAtual;
+          atrRefValido := True;
+        end;
+      end;
+    end;
+    if amostrasATR < PeriodoATR then
+    begin
+      amostrasATR := amostrasATR + 1;
+      somaTR := somaTR + trAtual;
+      if amostrasATR = PeriodoATR then
+        atrAtual := somaTR / PeriodoATR;
+    end
+    else
+      atrAtual := ((PeriodoATR - 1) * atrAtual + trAtual) / PeriodoATR;
+  end;
+
+  // Referências por faixa, lado e pregão; os arrays servem somente à ordenação da faixa.
+  medianaCompra := 0;
+  medianaVenda := 0;
+  nCompra := 0;
+  nVenda := 0;
+  diasCompra := 0;
+  diasVenda := 0;
+  if graficoValido and horarioValido and (CurrentBar > 0) then
+  begin
+    if (dataBarra = dataBarra[1]) and (faixaBarra = faixaBarra[1]) and horarioValido[1] then
+    begin
+      medianaCompra := medianaCompra[1];
+      medianaVenda := medianaVenda[1];
+      nCompra := nCompra[1];
+      nVenda := nVenda[1];
+      diasCompra := diasCompra[1];
+      diasVenda := diasVenda[1];
+    end
+    else
+    begin
+      refMinSessao := Round(Max(1, sessaoBarra - PregoesReferencia));
+      refFora := Round(Min(CurrentBar, LimiteBusca));
+      refLag := barrasSessao;
+      refDiaCompra := 0;
+      refDiaVenda := 0;
+      // A primeira posição consultada é anterior ao pregão atual.
+      while refLag <= refFora do
+      begin
+        if sessaoBarra[refLag] < refMinSessao then
+          refLag := refFora + 1
+        else
+        begin
+          if (sessaoBarra[refLag] < sessaoBarra) and horarioValido[refLag]
+            and (faixaBarra[refLag] = faixaBarra) and precoValido[refLag] and fluxoValido[refLag] then
+          begin
+            if (delta[refLag] > 0) and (nCompra < CapacidadeLado) then
+            begin
+              amostra[nCompra] := delta[refLag];
+              nCompra := nCompra + 1;
+              if refDiaCompra <> sessaoBarra[refLag] then
+              begin
+                diasCompra := diasCompra + 1;
+                refDiaCompra := sessaoBarra[refLag];
+              end;
+            end
+            else if (delta[refLag] < 0) and (nVenda < CapacidadeLado) then
+            begin
+              amostra[CapacidadeLado + nVenda] := Abs(delta[refLag]);
+              nVenda := nVenda + 1;
+              if refDiaVenda <> sessaoBarra[refLag] then
+              begin
+                diasVenda := diasVenda + 1;
+                refDiaVenda := sessaoBarra[refLag];
+              end;
+            end;
+          end;
+          refLag := refLag + 1;
+        end;
+      end;
+
+      for refLado := 1 to 2 do
+      begin
+        refInicio := 0;
+        refTotal := nCompra;
+        if refLado = 2 then
+        begin
+          refInicio := CapacidadeLado;
+          refTotal := nVenda;
+        end;
+        if ((refLado = 1) and (nCompra >= MinAmostras) and (diasCompra >= MinPregoes))
+          or ((refLado = 2) and (nVenda >= MinAmostras) and (diasVenda >= MinPregoes)) then
+        begin
+          // Amostras de magnitude positiva, ordenadas dentro do intervalo de cada lado.
+          for refOrdem := refInicio + 1 to refInicio + refTotal - 1 do
+          begin
+            refValor := amostra[refOrdem];
+            refDestino := refOrdem;
+            refAnterior := refDestino - 1;
+            while (refAnterior >= refInicio) and (amostra[Round(Max(refInicio, refAnterior))] > refValor) do
+            begin
+              amostra[refDestino] := amostra[refAnterior];
+              refDestino := refAnterior;
+              refAnterior := refAnterior - 1;
+            end;
+            amostra[refDestino] := refValor;
+          end;
+          refMediana := (amostra[refInicio + Floor((refTotal - 1) / 2)]
+            + amostra[refInicio + Floor(refTotal / 2)]) / 2;
+          if refLado = 1 then
+            medianaCompra := refMediana
+          else
+            medianaVenda := refMediana;
+        end;
+      end;
+    end;
+  end;
+
+  medianaRef := 0;
+  nRef := 0;
+  diasRef := 0;
+  if lado = 1 then
+  begin
+    medianaRef := medianaCompra;
+    nRef := nCompra;
+    diasRef := diasCompra;
+  end
+  else if lado = -1 then
+  begin
+    medianaRef := medianaVenda;
+    nRef := nVenda;
+    diasRef := diasVenda;
+  end;
+  refValida := (lado <> 0) and (nRef >= MinAmostras) and (diasRef >= MinPregoes) and (medianaRef > 0);
+  intensidadeValida := fluxoValido and refValida;
+  intensidade := 0;
+  if intensidadeValida then
+    intensidade := Abs(delta) / medianaRef;
+  deslocamento := 0;
+  if atrRefValido then
+    deslocamento := (Close - Open) / atrRef;
+
+  eficiencia := 0;
+  eficienciaValida := False;
+  estado := EstadoIndisponivel;
+  possivelAbsorcao := False;
+  cor := RGB(146, 153, 164);
+  if lado = 1 then
+    cor := RGB(49, 214, 92)
+  else if lado = -1 then
+    cor := RGB(240, 82, 82);
+
+  motivo := MotivoOK;
+  if not configValida then
+    motivo := MotivoConfig
+  else if not graficoValido then
+    motivo := MotivoPeriodo
+  else if not horarioValido then
+    motivo := MotivoHorario
+  else if not precoValido then
+    motivo := MotivoPreco
+  else if not fluxoValido then
+    motivo := MotivoAgressao
+  else if lado = 0 then
+    estado := EstadoNeutro
+  else if not refValida then
+    motivo := MotivoReferencia
+  else if not atrRefValido then
+    motivo := MotivoATR
+  else if (Abs(deltaPct) < MinDeltaPct) or (intensidade < IntensidadeMin) then
+  begin
+    estado := EstadoPressaoBaixa;
+    motivo := MotivoPressao;
+  end
+  else
+  begin
+    eficienciaValida := True;
+    eficiencia := lado * deslocamento / intensidade;
+    if eficiencia < 0 then
+      estado := EstadoDivergencia
+    else if eficiencia <= EficienciaBaixa then
+      estado := EstadoBaixa
+    else if eficiencia >= EficienciaAlta then
+      estado := EstadoAlta
+    else
+      estado := EstadoModerada;
+    possivelAbsorcao := (intensidade >= IntensidadeForte) and (eficiencia <= EficienciaBaixa)
+      and (Abs(deslocamento) <= MaxDeslocAbsATR);
+  end;
+
+  // A barra em formação calcula séries provisórias internamente, mas não publica eficiência.
+  if not LastBarOnChart and (eficienciaValida or (estado = EstadoNeutro)) then
+  begin
+    Plot(eficiencia);
+    SetPlotType(1, 1);
+    SetPlotColor(1, cor);
+    if eficiencia = 0 then
+      PlotText("0", cor, 3, 8, 0);
+  end
+  else
+    NoPlot(1);
+  if graficoValido then
+  begin
+    Plot2(0);
+    SetPlotColor(2, RGB(146, 153, 164));
+  end
+  else
+    NoPlot(2);
+
+  if LastBarOnChart and MostrarPainel then
+  begin
+    painelFonte := Round(Max(8, Min(18, TamanhoFontePainel)));
+    painelLinhas[1] := "DELTA_EFFICIENCY_V1 | ATIVO=" + GetAsset() + " | PER=" + FloatToString(periodoGrafico, 0);
+    if tipoGrafico = itMinute then
+      painelLinhas[1] := painelLinhas[1] + " MIN"
+    else
+      painelLinhas[1] := painelLinhas[1] + " | TIPO=" + FloatToString(tipoGrafico, 0);
+    painelLinhas[1] := painelLinhas[1] + " | EST=FECHADO | PUB=" + Carimbo(dataBarra, horaBarra);
+    if not graficoValido then
+      painelLinhas[1] := painelLinhas[1] + " | PERIODO_INCOMPATIVEL";
+    painelLinhas[2] := "DATA/HORA | CLOSE | LADO | DELTA | D_PCT | INT | MOV_ATR | EFF | EST | ABS";
+    for painelLag := 1 to 5 do
+    begin
+      painelLinhas[painelLag + 2] := "NA | NA | NA | NA | NA | NA | NA | NA | SEM_HISTORICO | NA";
+      if CurrentBar >= painelLag then
+        painelLinhas[painelLag + 2] := Carimbo(dataBarra[painelLag], horaBarra[painelLag])
+          + " | " + Numero(fechamentoBarra[painelLag], 2, precoValido[painelLag], False)
+          + " | " + TextoLado(lado[painelLag], fluxoValido[painelLag])
+          + " | " + Numero(delta[painelLag], 4, fluxoValido[painelLag], True)
+          + " | " + Numero(deltaPct[painelLag], 2, fluxoValido[painelLag], True)
+          + " | " + Numero(intensidade[painelLag], 3, intensidadeValida[painelLag], False)
+          + " | " + Numero(deslocamento[painelLag], 3, atrRefValido[painelLag], True)
+          + " | " + Numero(eficiencia[painelLag], 3, eficienciaValida[painelLag], True)
+          + " | " + TextoEstado(estado[painelLag]) + " | " + TextoAbsorcao(possivelAbsorcao[painelLag], eficienciaValida[painelLag]);
+    end;
+    painelLinhas[8] := "DIAG | C=NA | V=NA | REF=NA | ATR=NA | N=NA | DIAS=NA | MOTIVO=SEM_HISTORICO";
+    if CurrentBar > 0 then
+      painelLinhas[8] := "DIAG | C=" + Numero(compra[1], 4, graficoValido and (compra[1] >= 0), False)
+        + " | V=" + Numero(venda[1], 4, graficoValido and (venda[1] >= 0), False)
+        + " | REF=" + Numero(medianaRef[1], 4, refValida[1], False) + " | ATR=" + Numero(atrRef[1], 4, atrRefValido[1], False)
+        + " | N=" + Numero(nRef[1], 0, fluxoValido[1] and (lado[1] <> 0), False)
+        + " | DIAS=" + Numero(diasRef[1], 0, fluxoValido[1] and (lado[1] <> 0), False) + " | MOTIVO=" + TextoMotivo(motivo[1]);
+    painelLinhas[9] := "LIMITES | D_PCT=" + FloatToString(MinDeltaPct, 2) + " | INT_MIN=" + FloatToString(IntensidadeMin, 3)
+      + " | INT_FORTE=" + FloatToString(IntensidadeForte, 3) + " | E_BAIXA=" + FloatToString(EficienciaBaixa, 3)
+      + " | E_ALTA=" + FloatToString(EficienciaAlta, 3) + " | ABS_ATR=" + FloatToString(MaxDeslocAbsATR, 3);
+
+    // O bloco usa a escala adimensional do histograma, reservando espaço acima das barras recentes.
+    painelMax := 0.75;
+    painelMin := -0.25;
+    painelJanela := Round(Min(32, CurrentBar));
+    for painelLag := 1 to painelJanela do
+      if eficienciaValida[painelLag] then
+      begin
+        painelMax := Max(painelMax, eficiencia[painelLag]);
+        painelMin := Min(painelMin, eficiencia[painelLag]);
+      end;
+    painelPasso := Max(0.10, (painelMax - painelMin) * painelFonte / 80);
+    painelTopo := painelMax + 9 * painelPasso;
+    // Plot 3 é uma âncora isolada para reservar altura na escala automática da janela.
+    Plot3(painelTopo + painelPasso);
+    SetPlotType(3, 0);
+    SetPlotColor(3, RGB(146, 153, 164));
+
+    painelTemSegmento := False;
+    if CurrentBar > 0 then
+    begin
+      painelRecuo := Round(Min(CurrentBar, Max(1, Min(512, RecuoPainelBarras))));
+      painelInicioDia := dataBarra[painelRecuo];
+      painelInicioHora := horaBarra[painelRecuo];
+      painelLag := painelRecuo - 1;
+      while (painelLag >= 0) and not painelTemSegmento do
+      begin
+        painelFimDia := dataBarra[painelLag];
+        painelFimHora := horaBarra[painelLag];
+        painelTemSegmento := (painelInicioDia <> painelFimDia) or (painelInicioHora <> painelFimHora);
+        painelLag := painelLag - 1;
+      end;
+    end;
+
+    // Uma chamada por linha mantém as posições estáveis no recálculo do box.
+    if painelTemSegmento and (ModoDesenhoPainel = 0) then
+    begin
+      LineSegment(painelTopo, painelTopo, painelInicioDia, painelFimDia, False, painelLinhas[1], CorCabecalhoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - painelPasso, painelTopo - painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[2], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 2 * painelPasso, painelTopo - 2 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[3], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 3 * painelPasso, painelTopo - 3 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[4], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 4 * painelPasso, painelTopo - 4 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[5], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 5 * painelPasso, painelTopo - 5 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[6], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 6 * painelPasso, painelTopo - 6 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[7], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 7 * painelPasso, painelTopo - 7 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[8], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 8 * painelPasso, painelTopo - 8 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[9], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+    end
+    else
+    begin
+      HorizontalLineCustom(painelTopo, CorCabecalhoPainel, 1, 2, painelLinhas[1], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - painelPasso, CorTextoPainel, 1, 2, painelLinhas[2], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 2 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[3], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 3 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[4], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 4 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[5], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 5 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[6], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 6 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[7], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 7 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[8], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 8 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[9], painelFonte, 0, 0, 0, 0);
+    end;
+  end
+  else
+    NoPlot(3);
+end;
