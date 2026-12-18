@@ -66,9 +66,10 @@ FVG em outro período e níveis de outros períodos ficam para entregas posterio
 
 ## Telemetria para leitura do gráfico
 
-- Oferecer um painel opcional no Profit Pro, com fonte grande e campos explícitos em ordem fixa. O bloco se desloca com o último candle e com a escala do gráfico.
+- Oferecer um único painel opcional à esquerda do gráfico, com campos do resumo, da estrutura, das zonas e da liquidez em ordem fixa para leitura humana e OCR. Exibir fonte 5 quando o parâmetro de fonte valer 10, e dispor as linhas juntas. O box pode crescer para acomodar todos os campos.
 - Publicar o retrato do último candle fechado na virada seguinte. Exibir os horários de origem, confirmação e publicação dos eventos estruturais para que a leitura da tela preserve a sequência conhecida em Replay.
-- Informar a relação `ACIMA`, `ABAIXO` ou `TOQUE` do candle inteiro com cada VWAP ancorada e, separadamente, a posição do fechamento. Exibir valores indisponíveis com um estado explícito.
-- Conferir paridade dos desenhos e alertas existentes, estabilidade durante a formação do candle atual e equivalência entre Replay e recarga com o mesmo histórico.
+- As VWAPs ancoradas continuam disponíveis no gráfico, com parâmetros próprios. A telemetria se concentra em estrutura, zonas e liquidez. Exibir valores indisponíveis com um estado explícito.
+- Priorizar BOS e CHoCH no gráfico, reduzir rótulos repetidos de liquidez e manter acesso a legendas detalhadas. Uma única inserção deve disponibilizar estrutura, zonas e telemetria.
+- Conferir fonte, alinhamento à esquerda, espaçamento, recorte, sobreposição e entradas exibidas no Profit Pro. Repetir a conferência num Replay e em uma recarga do mesmo histórico. [Tarefa de validação](tasks/25-validar-box-unico-profit.md)
 
 [Especificação](spec.md) · [LuxAlgo SMC](https://www.luxalgo.com/library/indicator/smart-money-concepts-smc/)

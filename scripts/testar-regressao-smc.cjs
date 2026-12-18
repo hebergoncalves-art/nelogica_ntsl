@@ -361,7 +361,7 @@ const integrationDefaults = {
   mostrarvwapbos: false, mostrarvwapsweep: false, mostrarvwapswing: false,
   habilitarmapaliquidez: false, minutosopeningrange: 30, faixaproximidadelqticks: 1, mostrarqualidadepoi: false,
   periodorvolmapa: 60,
-  mostrartelemetria: false, paginatelemetria: 0, tamanhofontetelemetria: 16,
+  mostrartelemetria: false, tamanhofontetelemetria: 10, rotulosdetalhadossmc: true, recuoresumobarras: 64,
 };
 // As regressões executam a lógica atual com os defaults anteriores.
 const updated = { ...integrated, inputs: { ...acceptedManagedBB.inputs, ...integrationDefaults } };
@@ -650,6 +650,9 @@ function liquidityArchive(model, sides = [1, 2]) {
 
 const prices = generated(850);
 const labels = (trace) => trace.flat().filter(([name]) => name === 'plottext').map(([, text]) => text);
+const panelText = (call) => call[0] === 'plottext' ? call[1] : call[0] === 'linesegment' ? call[6] : '';
+const panelDraw = (call) => /^(?:SMC_TELEMETRIA_V2$|[A-Z][A-Z_]*=)/.test(panelText(call));
+const panelLabels = (calls) => calls.filter(panelDraw).map(panelText);
 const horizontal = (calls, label) => calls.filter(([name, , , , , title]) =>
   name === 'horizontallinecustom' && (label === undefined || title === label));
 
@@ -837,6 +840,89 @@ function idmSecondBOS(level = 110) {
 }
 
 const cases = {
+  T09() {
+    const rows = [[105, 108, 102, 106], [106, 110, 102, 106],
+      [106, 110, 104, 105, 0, 5], [105, 109, 104, 106, 0, 7]];
+    const entries = { 1: [fact(1, 1, 110)] };
+    const config = { HabilitarMapaLiquidez: true, MostrarNiveisLiquidez: false };
+    const run = (detailed) => liquidityFixture(rows, entries, {
+      program: integrated, config: { ...config, RotulosDetalhadosSMC: detailed }, repeat: true,
+    }).trace;
+    const bsl = (trace, bar) => {
+      const levels = segments(trace[bar]).filter((line) => line[1] === 110 && line[6].startsWith('LQ BSL'));
+      assert.equal(levels.length, 1);
+      return levels[0];
+    };
+    const compact = run(false);
+    const detailed = run(true);
+    assert.equal(bsl(compact, 2)[6], 'LQ BSL DOL');
+    assert.equal(bsl(compact, 3)[6], 'LQ BSL DOL TESTE');
+    assert.match(bsl(detailed, 2)[6], /DOL.*intacta.*0 visitas/);
+    assert.match(bsl(detailed, 3)[6], /DOL.*testada.*1 visitas/);
+    for (const bar of [2, 3]) assert.deepEqual(bsl(compact, bar).with(6, ''), bsl(detailed, bar).with(6, ''));
+    return 'rótulo de nível intacto e primeira visita nos modos compacto e detalhado';
+  },
+  T08() {
+    const bars = generated(409);
+    for (const direction of ['alta', 'baixa']) {
+      const series = direction === 'alta' ? bars : bars.map(([open, high, low, close, ...rest]) =>
+        [20000 - open, 20000 - low, 20000 - high, 20000 - close, ...rest]);
+      const options = { PeriodoSwing: 10 };
+      const compact = runtime(integrated, series, options);
+      const detailed = runtime(integrated, series, { ...options, RotulosDetalhadosSMC: true });
+      let simultaneous = 0;
+      for (let index = 0; index < series.length; index++) {
+        const current = compact.step(index);
+        const legacy = detailed.step(index);
+        const swing = current.find(([name, text]) => name === 'plottext' &&
+          (text === 'BOS ' + direction || text === 'CHoCH ' + direction));
+        const internal = current.find(([name, text]) => name === 'plottext' &&
+          (text === 'BOS interno ' + direction || text === 'CHoCH interno ' + direction));
+        if (swing && internal) {
+          simultaneous++;
+          assert.equal(swing[3], 3);
+          assert.equal(internal[3], direction === 'alta' ? 2 : 0);
+          assert.ok(legacy.some((call) => call[0] === 'plottext' && call[1] === internal[1] && call[3] === 3));
+        }
+      }
+      assert.ok(simultaneous > 0, direction);
+    }
+    return 'rupturas simultâneas de swing e interna, separadas acima ou abaixo do candle';
+  },
+  T07() {
+    const rows = [[100, 130, 90, 100], [100, 108, 92, 100], [100, 108, 93, 100], [100, 108, 92, 100]];
+    const events = { 1: [fact(1, 0, 110), fact(3, 0, 111),
+      { ...fact(9, 0, 95), hi: 98, state: 0 }] };
+    const config = { HabilitarMapaLiquidez: true, MostrarQualidadePOI: true };
+    const compact = liquidityFixture(rows, events, { config, program: integrated, repeat: true });
+    const full = liquidityFixture(rows, events, { config: { ...config, RotulosDetalhadosSMC: true },
+      program: integrated, repeat: true });
+    const geometry = (calls) => calls.map((call) => {
+      if (call[0] === 'linesegment') return call.with(6, '').with(11, 0);
+      if (call[0] === 'horizontallinecustom') return call.with(5, '');
+      return call;
+    });
+    assert.deepEqual(compact.trace.map(geometry), full.trace.map(geometry));
+    const visible = segments(compact.trace[3]).filter((line) => line[6]);
+    assert.equal(visible.filter((line) => /BSL/.test(line[6]) && [110, 111].includes(line[1])).length, 1);
+    assert.ok(visible.some((line) => /^Q OB (ALTA|BAIXA) \| MIT=\d+%$/.test(line[6])));
+    assert.ok(segments(full.trace[3]).some((line) => /^LQ BSL.*Qtd aprox/.test(line[6])));
+    assert.ok(segments(full.trace[3]).some((line) => /^Qualidade OB.*Corpo/.test(line[6])));
+    return 'rótulos compactos, níveis próximos e duplicados, detalhes recuperáveis e geometria idêntica';
+  },
+  T06() {
+    const rows = [[100, 105, 95, 100], [100, 110, 90, 100], [100, 107, 93, 100],
+      [101, 112, 99, 104], [104, 108, 100, 105]];
+    const events = { 1: [fact(3, 1, 110)] };
+    for (const [input, expected] of [[undefined, 5], [0, 4], [8, 4], [10, 5], [16, 8], [99, 14]]) {
+      const { trace } = liquidityFixture(rows, events, { program: integrated,
+        config: { MostrarTelemetria: true, ...(input === undefined ? {} : { TamanhoFonteTelemetria: input }) }, repeat: true });
+      const draw = trace[4].find((call) => panelText(call) === 'SMC_TELEMETRIA_V2');
+      assert.ok(draw, 'cabeçalho no desenho');
+      assert.equal(draw[0] === 'plottext' ? draw[4] : draw[10], expected, `fonte ${input}`);
+    }
+    return 'fonte efetiva pela metade, com limites e fonte padrão 5';
+  },
   T05() {
     const source = (body) => `
       const EstadoPrincipal = 1;
@@ -863,25 +949,32 @@ const cases = {
     const rows = [[100, 105, 95, 100], [100, 110, 90, 100], [100, 107, 93, 100],
       [101, 112, 99, 104], [104, 108, 100, 105]];
     const facts = { 1: [fact(3, 1, 110), fact(4, 1, 90), { ...fact(9, 1, 95), hi: 98, state: 0 }] };
-    const config = { MostrarTelemetria: true, PaginaTelemetria: 2 };
-    const detail = liquidityFixture(rows, facts, { program: integrated, config, repeat: true }).trace;
-    assert.ok(labels([detail[2]]).some((line) => /^OB_INTERNO=.*LO=95 \| HI=98 \| ESTADO=ATIVO/.test(line)));
-    assert.ok(labels([detail[3]]).some((line) => /^BSL=.*PRECO=110/.test(line)));
-    assert.ok(labels([detail[4]]).some((line) => /^SSL=.*PRECO=90/.test(line)));
-    const summary = liquidityFixture(rows, facts, { program: integrated, config: { ...config, PaginaTelemetria: 0 } }).trace;
-    assert.ok(labels([summary[2]]).some((line) => /^POI=OB_INTERNO/.test(line)));
-    assert.ok(labels([summary[4]]).some((line) => /^CAPTURA=GRAB_BSL.*PRECO=110.*PUBLICADA=.*#4/.test(line)));
+    const config = { MostrarTelemetria: true };
+    const trace = liquidityFixture(rows, facts, { program: integrated, config, repeat: true }).trace;
+    assert.ok(panelLabels(trace[2]).some((line) => /^OB_INTERNO=.*LO=95 \| HI=98 \| EST=ATIVO/.test(line)));
+    assert.ok(panelLabels(trace[3]).some((line) => /^BSL=.*PRECO=110/.test(line)));
+    assert.ok(panelLabels(trace[4]).some((line) => /^SSL=.*PRECO=90/.test(line)));
+    assert.ok(panelLabels(trace[4]).some((line) => /^CAPTURA=GRAB_BSL.*ID=.*PRECO=110.*PUB=.*#4/.test(line)));
+    assert.ok(panelLabels(trace[4]).some((line) => /^FECHAMENTO=104 \| ZONA=/.test(line)));
+    assert.ok(panelLabels(trace[2]).some((line) => /^POI=OB_INTERNO_\d+_\d+$/.test(line)));
+    const moduleKeys = ['ATIVO', 'CANDLE', 'INTERNO_TOPO', 'INTERNO_FUNDO', 'SWING_TOPO', 'SWING_FUNDO',
+      'RUPTURA_SWING', 'TEMPO_SWING', 'QUALIFICACAO_SWING', 'RUPTURA_INTERNO', 'TEMPO_INTERNO', 'QUALIFICACAO_INTERNO',
+      'PROTECAO_INTERNA', 'PROTECAO_SWING', 'VIES_SWING', 'VIES_INTERNO', 'FECHAMENTO', 'POI', 'OB_INTERNO', 'OB_SWING',
+      'FVG', 'FLIP', 'BREAKER', 'UNICORN', 'IDM', 'BSL', 'SSL', 'CALENDARIO', 'CAPTURA'];
+    assert.deepEqual(panelLabels(trace[4]).flatMap((line) => line.split(' | '))
+      .map((field) => field.split('=')[0]).filter((key) => moduleKeys.includes(key)), moduleKeys);
     const modeled = structuralBreakerFixture({ config: { ...config, ModoFaixaOB: 0, MostrarUnicorn: true, MostrarFVG: false }, repeat: true });
-    assert.ok(labels([modeled.trace[24]]).some((line) => /^BREAKER=\d+ \| LO=119 \| HI=127 \| ESTADO=/.test(line)));
-    assert.ok(labels([modeled.trace[24]]).includes('UNICORN=SEM_EVENTO'));
-    assert.ok(labels([modeled.trace[25]]).some((line) => /^UNICORN=\d+_\d+ .*ESTADO=ATIVO/.test(line)));
-    assert.ok(labels([poiFixture({ config }).trace[16]]).some((line) => /^FLIP=\d+ \| LO=107 \| HI=112 /.test(line)));
-    assert.ok(labels([idmFixture({ config }).trace[17]]).some((line) => /^IDM=\d+ .*ESTADO=ATIVO/.test(line)));
+    assert.ok(panelLabels(modeled.trace[24]).some((line) => /^BREAKER=\d+ \| LO=119 \| HI=127 \| EST=/.test(line)));
+    assert.ok(panelLabels(modeled.trace[24]).includes('UNICORN=SEM_EVENTO'));
+    assert.ok(panelLabels(modeled.trace[25]).some((line) => /^UNICORN=\d+_\d+ .*EST=ATIVO/.test(line)));
+    assert.ok(panelLabels(poiFixture({ config }).trace[16]).some((line) => /^FLIP=\d+ \| LO=107 \| HI=112 /.test(line)));
+    assert.ok(panelLabels(idmFixture({ config }).trace[17]).some((line) => /^IDM=\d+ .*EST=ATIVO/.test(line)));
 
     const previous = compile(execFileSync('git', ['show', `3ee453c:${path}`], { cwd: root }));
     const bars = swingBars();
     for (const mode of [0, 1, 2, 3, 4]) {
-      const options = { PeriodoSwing: 10, ModoFaixaOB: mode, MostrarVWAPBOS: true, MostrarVWAPSWEEP: true, MostrarVWAPSWING: true };
+      const options = { PeriodoSwing: 10, ModoFaixaOB: mode, MostrarVWAPBOS: true, MostrarVWAPSWEEP: true,
+        MostrarVWAPSWING: true, RotulosDetalhadosSMC: true };
       const baseline = runtime(previous, bars, options);
       const hidden = runtime(integrated, bars, options);
       const shown = runtime(integrated, bars, { ...options, MostrarTelemetria: true });
@@ -889,29 +982,28 @@ const cases = {
         const expected = baseline.step(bar);
         assert.deepEqual(hidden.step(bar), expected);
         const trace = shown.step(bar);
-        const panel = ([call, , , , size]) => call === 'plottext' && size === 16;
-        assert.equal(trace.some(panel), mode === 0);
-        assert.deepEqual(trace.filter((call) => !panel(call)), expected);
+        assert.equal(trace.some(panelDraw), mode === 0);
+        assert.deepEqual(trace.filter((call) => !panelDraw(call)), expected);
       });
     }
-    return 'zonas e liquidez fechadas, painel exclusivo do modo padrão e paridade com os cinco modos anteriores';
+    return 'campos de estrutura, zonas e liquidez no mesmo box e paridade com os cinco modos anteriores';
   },
   T02() {
     const rows = [100, 100, 100, 110, 111, 112, 113, 114].map((close) => [close, close + 1, close - 1, close, 1000, 1]);
-    const config = { MostrarTelemetria: true, PaginaTelemetria: 1, BufferRupturaSMCTicks: 3 };
+    const config = { MostrarTelemetria: true, BufferRupturaSMCTicks: 3 };
     const options = { program: integrated, config, repeat: true };
     const delayed = liquidityFixture(rows, { 2: [fact(3, 1, 110)], 4: [fact(7, 1, 110, 1)] }, options);
-    const swingBreak = (trace, bar) => labels([trace[bar]]).find((label) => label.startsWith('RUPTURA_SWING='));
-    const swingTimes = (trace, bar) => labels([trace[bar]]).find((label) => label.startsWith('TEMPO_SWING='));
-    const resolution = (trace, bar) => labels([trace[bar]]).find((label) => label.startsWith('QUALIFICACAO_SWING='));
-    assert.equal(swingBreak(delayed.trace, 4), 'RUPTURA_SWING=SEM_EVENTO');
+    const swingBreak = (trace, bar) => panelLabels(trace[bar]).find((label) => label.startsWith('RUPTURA_SWING='));
+    const swingTimes = (trace, bar) => panelLabels(trace[bar]).find((label) => label.startsWith('TEMPO_SWING='));
+    const resolution = (trace, bar) => panelLabels(trace[bar]).find((label) => label.startsWith('QUALIFICACAO_SWING='));
+    assert.ok(swingBreak(delayed.trace, 4).split(' | ').includes('RUPTURA_SWING=SEM_EVENTO'));
     assert.match(swingBreak(delayed.trace, 5), /BOS_ALTA.*CAUSAL=AGUARDANDO/);
-    assert.match(swingTimes(delayed.trace, 5), /ORIGEM=.*#1 .*CONFIRMADA=.*#4 .*PUBLICADA=.*#5$/);
+    assert.match(swingTimes(delayed.trace, 5), /ORI=.*#1 .*CONF=.*#4 .*PUB=.*#5$/);
     assert.equal(resolution(delayed.trace, 5), 'QUALIFICACAO_SWING=SEM_EVENTO');
     assert.equal(swingBreak(delayed.trace, 6), swingBreak(delayed.trace, 5));
     assert.match(swingBreak(delayed.trace, 7), /BOS_ALTA.*CAUSAL=QUALIFICADO/);
     assert.equal(swingTimes(delayed.trace, 7), swingTimes(delayed.trace, 5));
-    assert.match(resolution(delayed.trace, 7), /RESOLVIDA_EM=.*#6 .*PUBLICADA=.*#7$/);
+    assert.match(resolution(delayed.trace, 7), /RES_EM=.*#6 .*PUB=.*#7$/);
 
     const sameBar = liquidityFixture(rows, { 4: [fact(3, 1, 110), fact(7, 1, 110, 1)] }, options);
     assert.match(swingBreak(sameBar.trace, 5), /CAUSAL=TARGET_NOT_PREKNOWN/);
@@ -921,10 +1013,10 @@ const cases = {
     for (let i = 0; i <= 10; i++) live.step(i);
     const candidate = bars[11];
     assert.ok(labels([live.step(11)]).includes('Topo swing'));
-    assert.ok(labels([live.step(11)]).includes('SWING_TOPO=SEM_EVENTO'));
+    assert.ok(panelLabels(live.step(11)).flatMap((line) => line.split(' | ')).includes('SWING_TOPO=SEM_EVENTO'));
     bars[11] = [candidate[0], 121, candidate[2], candidate[3], ...candidate.slice(4)];
     assert.ok(!labels([live.step(11)]).includes('Topo swing'));
-    assert.ok(labels([live.step(12)]).includes('SWING_TOPO=SEM_EVENTO'));
+    assert.ok(panelLabels(live.step(12)).flatMap((line) => line.split(' | ')).includes('SWING_TOPO=SEM_EVENTO'));
     return 'pivô intrabar descartado, alvo ainda desconhecido e tempos imutáveis de ruptura com buffer tardio';
   },
   T03() {
@@ -933,24 +1025,19 @@ const cases = {
       [92, 92, 92, 92, 0, 2], [96, 96, 96, 96, 0, 2], [99, 99, 99, 99, 0, 0]];
     const facts = { 1: [fact(3, 0, 100)], 5: [fact(4, 5, 92)] };
     const config = { MostrarTelemetria: true, MostrarVWAPSwing: true, HabilitarCapturasLiquidez: false };
-    const run = (input, overrides = {}) => liquidityFixture(input, facts, { program: integrated, config: { ...config, ...overrides }, repeat: true });
-    const vwap = (trace, bar) => labels([trace[bar]]).find((label) => label.startsWith('VWAP_SWING='));
-    const { trace } = run(rows);
-    assert.equal(vwap(trace, 2), 'VWAP_SWING=SEM_ANCORA');
-    assert.match(vwap(trace, 3), /^VWAP_SWING=103\.0+ \| CANDLE=TOQUE \| FECHAMENTO=ACIMA$/);
-    assert.match(vwap(trace, 4), /CANDLE=ABAIXO \| FECHAMENTO=ABAIXO$/);
-    assert.match(vwap(trace, 5), /CANDLE=TOQUE \| FECHAMENTO=TOQUE$/);
-    assert.match(vwap(trace, 6), /^VWAP_SWING=99\.3+ \| CANDLE=ABAIXO \| FECHAMENTO=ABAIXO$/);
-    assert.match(vwap(trace, 7), /^VWAP_SWING=94\.0+ \| CANDLE=ACIMA \| FECHAMENTO=ACIMA$/);
-    const details = run(rows, { PaginaTelemetria: 3 }).trace;
-    assert.match(labels([details[6]]).find((label) => label.startsWith('ANCORA_SWING=')), /ORIGEM=.*#0 .*PUBLICADA=.*#2/);
-    assert.match(labels([details[7]]).find((label) => label.startsWith('ANCORA_SWING=')), /ORIGEM=.*#5 .*PUBLICADA=.*#6/);
-    assert.equal(vwap(run(rows.map((row) => [...row.slice(0, 5), 0])).trace, 3), 'VWAP_SWING=SEM_VOLUME');
-    assert.equal(vwap(run(rows, { MostrarVWAPSwing: false }).trace, 3), 'VWAP_SWING=DESATIVADO');
-    const fractional = liquidityFixture(Array.from({ length: 4 }, () => [0.1, 0.1, 0.1, 0.1, 0, 1]),
-      { 1: [fact(3, 0, 0.1)] }, { program: integrated, tick: 0.01, config });
-    assert.match(vwap(fractional.trace, 3), /CANDLE=TOQUE \| FECHAMENTO=TOQUE$/);
-    return 'VWAP do próprio candle, toque e fechamento, ausência de peso e reancoragem sem leitura retroativa';
+    const run = (overrides = {}) => liquidityFixture(rows, facts, { program: integrated,
+      config: { ...config, ...overrides }, repeat: true });
+    const { trace } = run();
+    const withoutBox = run({ MostrarTelemetria: false });
+    const withoutVWAP = run({ MostrarVWAPSwing: false });
+    assert.ok(trace.some((calls) => vwapPlots(calls).length > 0));
+    trace.forEach((calls, bar) => {
+      assert.deepEqual(vwapPlots(calls), vwapPlots(withoutBox.trace[bar]));
+      assert.deepEqual(vwapPlots(withoutVWAP.trace[bar]), []);
+      assert.ok(panelLabels(calls).length >= 4);
+      assert.ok(panelLabels(calls).every((line) => !/VWAP_|ANCORA_/.test(line)));
+    });
+    return 'plots da VWAP mantidos, independentemente da telemetria, sem campos VWAP no box';
   },
   T01() {
     const bars = swingBars().slice(0, 42);
@@ -958,7 +1045,7 @@ const cases = {
     const live = runtime(integrated, bars, options);
     const historical = runtime(integrated, bars, options);
     const off = runtime(integrated, bars, { PeriodoSwing: 10 });
-    const frame = (trace) => trace.filter(([call, , , , size]) => call === 'plottext' && size === 16);
+    const frame = (trace) => trace.filter(panelDraw);
 
     for (let index = 0; index < bars.length; index++) {
       const expected = frame(live.step(index));
@@ -970,19 +1057,42 @@ const cases = {
       assert.deepEqual(frame(off.step(index)), []);
       const loaded = frame(historical.step(index, index === bars.length - 1));
       assert.deepEqual(loaded, index === bars.length - 1 ? expected : []);
-      assert.equal(expected[0]?.[1], 'SMC_TELEMETRIA_V1 | PAGINA=RESUMO');
-      if (index === 0) assert.match(expected[3][1], /DADOS=AQUECIMENTO/);
+      assert.equal(panelText(expected[0]), 'SMC_TELEMETRIA_V2');
+      if (index === 0) assert.match(panelText(expected[3]), /DADOS=AQUECIMENTO/);
       else {
-        assert.match(expected[2][1], new RegExp(`^CANDLE=.*#${index - 1} \\| ESTADO_CANDLE=FECHADO$`));
-        assert.match(expected[3][1], new RegExp(`^PUBLICADO_EM=.*#${index} \\| DADOS=VALIDOS$`));
+        assert.match(panelText(expected[2]), new RegExp(`^CANDLE=.*#${index - 1} \\| EST=FECHADO$`));
+        assert.match(panelText(expected[3]), new RegExp(`^PUB=.*#${index} \\| DADOS=VALIDOS$`));
       }
-      assert.ok(expected.every((call, row) => row === 0 || call[5] < expected[row - 1][5]));
+      if (index >= 2) {
+        assert.ok(expected.every((call) => call[0] === 'linesegment' && call[11] === 0));
+        assert.ok(expected.every((call) => call[3] === bars[0][4] && call[12] === bars[0][5]));
+        assert.ok(expected.every((call) => call[4] === bars[1][4] && call[13] === bars[1][5]));
+      }
+      const rowPrices = expected.map((call) => call[0] === 'linesegment' ? call[1] : call[5]);
+      const step = rowPrices[0] - rowPrices[1];
+      assert.ok(step > 0 && rowPrices.every((price, row) => row === 0 || Math.abs(rowPrices[row - 1] - price - step) < 1e-7));
+      assert.ok(expected.length <= 31 && expected.every((call) => panelText(call).length > 0));
     }
 
     const jumped = runtime(integrated, bars, options);
     jumped.step(0);
     jumped.step(1);
-    assert.match(frame(jumped.step(4))[3][1], /DADOS=LACUNA/);
+    assert.match(panelText(frame(jumped.step(4))[3]), /DADOS=LACUNA/);
+
+    const sameTime = bars.slice(0, 4).map((bar) => bar.with(5, bars[0][5]));
+    const repeated = runtime(integrated, sameTime, options);
+    for (let i = 0; i < sameTime.length - 1; i++) repeated.step(i);
+    const fallback = frame(repeated.step(sameTime.length - 1));
+    assert.ok(fallback.every((call) => call[0] === 'plottext' && call[4] === 5));
+    assert.equal(panelText(fallback[0]), 'SMC_TELEMETRIA_V2');
+    const longBars = generated(75);
+    for (const [input, lag] of [[64, 64], [0, 1], [17, 17], [900, 74]]) {
+      const anchored = runtime(integrated, longBars, { ...options, RecuoResumoBarras: input });
+      longBars.slice(0, -1).forEach((_, index) => anchored.step(index, false));
+      const drawn = frame(anchored.step(longBars.length - 1));
+      const start = longBars[longBars.length - 1 - lag];
+      assert.ok(drawn.every((call) => call[0] === 'linesegment' && call[3] === start[4] && call[12] === start[5]));
+    }
     return 'retrato estável no candle em formação, recarga, desativação e lacuna';
   },
   MR01() {
@@ -1144,7 +1254,8 @@ const cases = {
   },
   PQ02() {
     const bars = dated([[100, 105, 95, 100], [100, 114, 98, 112], [116, 120, 115, 118], [118, 122, 117, 120]]);
-    const model = runtime(integrated, bars, { MostrarQualidadePOI: true, MostrarFVG: false, FiltroAutomaticoFVG: false });
+    const model = runtime(integrated, bars, { MostrarQualidadePOI: true, MostrarFVG: false,
+      FiltroAutomaticoFVG: false, RotulosDetalhadosSMC: true });
     const drawings = bars.map((_, index) => model.step(index));
     const quality = drawings.map((calls) => segments(calls).find((line) => line[6].startsWith('Qualidade FVG'))?.[6]);
     assert.deepEqual(quality.slice(0, 3), [undefined, undefined, undefined]);
@@ -1158,7 +1269,8 @@ const cases = {
     assert.equal(integrated.inputs.mostrarqualidadepoi, false);
     const bars = generated(240);
     const config = { MostrarVWAPBOS: true, MostrarVWAPSweep: true, MostrarVWAPSwing: true,
-      FonteSessaoAnterior: true, InicioSessaoLQ: 930, FimSessaoLQ: 1050, IntervaloSessaoLQ: 5 };
+      FonteSessaoAnterior: true, InicioSessaoLQ: 930, FimSessaoLQ: 1050, IntervaloSessaoLQ: 5,
+      RotulosDetalhadosSMC: true };
     const legacyCalls = (calls) => calls.filter(([name, , , , , , label]) =>
       name !== 'linesegment' || (!label.startsWith('LQ ') && !label.startsWith('Qualidade ')));
     for (const mode of [0, 1, 2, 3, 4]) {
@@ -1308,7 +1420,7 @@ const cases = {
     for (const mode of [0, 1, 2, 3, 4]) {
       const config = { PeriodoSwing: 10, ModoFaixaOB: mode };
       const before = runtime(previous, history, config);
-      const after = runtime(integrated, history, { ...previous.inputs, ...config });
+      const after = runtime(integrated, history, { ...previous.inputs, ...config, RotulosDetalhadosSMC: true });
       history.forEach((_, index) => assert.deepEqual(after.step(index), before.step(index)));
     }
     return 'capturas simultâneas, três linhas com OHLC, restrição ao modo 0 e paridade com VWAPs desligadas';
@@ -1333,7 +1445,7 @@ const cases = {
     const bars = generated(500);
     for (const config of [{}, { ModoFaixaOB: 2, MostrarBreakerBlocks: true }]) {
       const expected = runtime(prior, bars, config);
-      const current = runtime(integrated, bars, { ...prior.inputs, ...config });
+      const current = runtime(integrated, bars, { ...prior.inputs, ...config, RotulosDetalhadosSMC: true });
       bars.forEach((_, index) => {
         const last = index === bars.length - 1;
         assert.deepEqual(current.step(index, last), expected.step(index, last), `barra ${index}`);
@@ -1438,7 +1550,7 @@ const cases = {
       ['habilitarmapaliquidez', false], ['minutosopeningrange', 30], ['faixaproximidadelqticks', 1],
       ['mostrarqualidadepoi', false],
       ['periodorvolmapa', 60],
-      ['mostrartelemetria', false], ['paginatelemetria', 0], ['tamanhofontetelemetria', 16],
+      ['mostrartelemetria', false], ['tamanhofontetelemetria', 10], ['rotulosdetalhadossmc', true], ['recuoresumobarras', 64],
     ]);
     assert.equal(sha(acceptedManagedBBSource), '5f4d48907bbf0ffba490d63e91889e5f66ba61669957083403d83ef278d7e817');
     assert.deepEqual(Object.entries(updated.inputs).slice(0, Object.keys(acceptedManagedBB.inputs).length),
@@ -3680,8 +3792,9 @@ const cases = {
       mostrarscoresmc: true,
       alertasfvg: true,
       mostrartelemetria: false,
-      paginatelemetria: 0,
-      tamanhofontetelemetria: 16,
+      tamanhofontetelemetria: 10,
+      rotulosdetalhadossmc: false,
+      recuoresumobarras: 64,
     };
     assert.deepEqual(Object.entries(integrated.inputs), Object.entries({ ...updated.inputs, ...expectedDefaults }));
     for (const tick of [5, 0.5]) {
