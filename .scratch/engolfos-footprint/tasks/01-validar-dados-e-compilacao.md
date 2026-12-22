@@ -12,11 +12,11 @@ A comparação de agressão usa a mesma fonte da [homologação do Saldo de Agre
 
 | Campo | Registro |
 | --- | --- |
-| SHA-256 da revisão verificada no repositório | `5adda9a5b97b639088c7f7135437383de39a631ebeee2c14c9a52c4195239e5b` |
+| SHA-256 da revisão verificada no repositório | `62966289f9c6ca3c42603dd118945e3e584d7cb75cc543f478122b896d6f1935` |
 | SHA-256 da revisão compilada no Profit | Pendente |
 | Versão do Profit Pro, módulo e compilação | Pendente |
 | Ativo, período, data e filtros | Vencimento de WIN a registrar, 5 minutos |
-| Parâmetros | Cores padrão. Registrar `PeriodoMediaDelta`, `ConfirmacaoPosDivergencia`, `BarrasPivoFluxo` e `PrazoRetesteRompimento` em cada conferência. |
+| Parâmetros | Cores padrão. Registrar `PeriodoMediaDelta`, `ConfirmacaoPosDivergencia`, `BarrasPivoFluxo` e as classes habilitadas em cada conferência. |
 
 | Modo e par de horários | OHLC, compra, venda, delta e quantidade de referência | Valores observados | Resultado |
 | --- | --- | --- | --- |

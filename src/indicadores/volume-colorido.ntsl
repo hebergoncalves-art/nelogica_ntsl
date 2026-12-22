@@ -1,0 +1,44 @@
+input
+  nmedia(60);
+  AlertVolumeLimao(1);
+  BarrasUniformes(True);
+
+var
+  avg : Float;
+  corVolume : Integer;
+
+begin
+  corVolume := clSilver;
+
+  if nmedia > 0 then
+  begin
+    avg := Media(nmedia, Volume);
+
+    if (CurrentBar >= nmedia) and (avg[1] > 0) then
+    begin
+      if Volume >= (avg[1] * 4.5) then
+      begin
+        corVolume := clRed;
+        Alert(clRed);
+      end
+      else if Volume >= (avg[1] * 3.5) then
+      begin
+        corVolume := 1219071;
+
+        if AlertVolumeLimao = 1 then
+          Alert(clLime);
+      end;
+    end;
+  end;
+
+  if BarrasUniformes then
+  begin
+    Plot(1);
+    SetPlotWidth(1, 2);
+  end
+  else
+    Plot(Volume);
+
+  SetPlotType(1, 1);
+  SetPlotColor(1, corVolume);
+end;

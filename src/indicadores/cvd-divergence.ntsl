@@ -1,0 +1,661 @@
+const
+  ModoPreco = 0;
+  FonteCVD = 1;
+  FonteRSI = 2;
+  FonteBOP = 3;
+  LadoTopo = 1;
+  LadoFundo = 2;
+  ComparacaoConsecutiva = 0;
+  ComparacaoEstrutural = 1;
+  DiagSemPivo = 0;
+  DiagSemCvd = 1;
+  DiagSemReferencia = 2;
+  DiagSemHH = 3;
+  DiagSemLH = 4;
+  DiagDivergencia = 5;
+
+input
+  PeriodoPivo(3);
+  ToleranciaBarras(2);
+  MaxBarrasEntrePivos(60);
+  TipoCVD(1);
+  DetectarAltista(True);
+  ModoExibicao(0);
+  MostrarLinhas(True);
+  ModoComparacao(1);
+  MostrarDiagnostico(False);
+  HabilitarCVD(True);
+  HabilitarRSI(False);
+  HabilitarBalancaPoder(False);
+  PeriodoRSI(14);
+  TipoRSI(0);
+  PeriodoBOP(14);
+  TipoMediaBOP(0);
+
+var
+  periodoGrafico, dataBarra, horaBarra, minutoBarra : Integer;
+  configValida, graficoValido, horarioValido, precoValido, mesmoTrechoPreco : Boolean;
+  configCvd, configRsi, configBop, cvdValido, rsiValido, bopValido : Boolean;
+  seqPreco, seqCvd, seqRsi, seqBop, seqCvdAnterior, seqRsiAnterior, seqBopAnterior : Integer;
+  compra, venda, saldoCVD, valorRSI, valorBOP : Float;
+  pivoPrecoTopo, pivoPrecoFundo, pivoCvdTopo, pivoCvdFundo : Boolean;
+  pivoRsiTopo, pivoRsiFundo, pivoBopTopo, pivoBopFundo : Boolean;
+  parTopoCvd, parFundoCvd, parTopoRsi, parFundoRsi, parTopoBop, parFundoBop : Integer;
+  fonte, lado, sinalLado, seqFonteAnterior, lagPivo, lagPreco, vizinho : Integer;
+  deslocamento, lagFonte, distancia, melhorLag, melhorDist, ultimaOrigem, casasDecimais : Integer;
+  limiteBusca, buscaReferencia, lagReferencia, origemPareada, lagPrecoAnterior, lagFonteAnterior : Integer;
+  pivoPreco, pivoPrecoAnterior, pivoFonte, referenciaConsecutivaEncontrada, divergencia : Boolean;
+  precoAtual, precoReferencia, nivelReferencia, melhorNivel : Float;
+  valorFonteAtual, valorFonteAnterior, valorPublicacao : Float;
+  nomeFonte, sentidoTexto, relacaoTexto, comparacaoTexto : String;
+  nomesSinal, detalhesSinal, valoresSinal, rotuloSinal : String;
+  numeroSinais, corSinal, fonteAnterior : Integer;
+  referenciasDesenhadas : array[1..3] of Integer;
+  desenharLinha : Boolean;
+  lagLinha1, lagLinha2, linhaData1, linhaData2, linhaHora1, linhaHora2 : Integer;
+  linhaValor1, linhaValor2 : Float;
+  estadoDiagTopo, horaDiagTopo : Integer;
+  precoDiag1, precoDiag2, cvdDiag1, cvdDiag2 : Float;
+  diagnosticoTopo, diagnosticoDados, diagnosticoFonte, diagnosticoTotal : String;
+  fonteHabilitada, configFonteValida : Boolean;
+  ultimoValorFonte : Float;
+
+begin
+  periodoGrafico := GraphicOffset();
+  graficoValido := (GraphicInterval() = itMinute) and (periodoGrafico > 0);
+  configValida := (PeriodoPivo >= 1) and (PeriodoPivo <= 20) and (PeriodoPivo = Round(PeriodoPivo))
+    and (ToleranciaBarras >= 0) and (ToleranciaBarras <= 10) and (ToleranciaBarras = Round(ToleranciaBarras))
+    and (MaxBarrasEntrePivos >= 1) and (MaxBarrasEntrePivos <= 500)
+    and (MaxBarrasEntrePivos = Round(MaxBarrasEntrePivos))
+    and (ModoExibicao >= ModoPreco) and (ModoExibicao <= FonteBOP) and (ModoExibicao = Round(ModoExibicao))
+    and ((ModoComparacao = ComparacaoConsecutiva) or (ModoComparacao = ComparacaoEstrutural));
+  configCvd := (TipoCVD >= 0) and (TipoCVD <= 2) and (TipoCVD = Round(TipoCVD));
+  configRsi := (PeriodoRSI >= 1) and (PeriodoRSI = Round(PeriodoRSI))
+    and ((TipoRSI = 0) or (TipoRSI = 1));
+  configBop := (PeriodoBOP >= 1) and (PeriodoBOP = Round(PeriodoBOP))
+    and (TipoMediaBOP >= 0) and (TipoMediaBOP <= 3) and (TipoMediaBOP = Round(TipoMediaBOP));
+
+  dataBarra := Date;
+  horaBarra := Time;
+  minutoBarra := Floor(horaBarra / 100) * 60 + Mod(horaBarra, 100);
+  horarioValido := (dataBarra > 0) and (horaBarra >= 0) and (horaBarra <= 2359)
+    and (Mod(horaBarra, 100) < 60);
+  precoValido := configValida and graficoValido and horarioValido
+    and (Low > 0) and (High >= Low) and (Open >= Low) and (Open <= High)
+    and (Close >= Low) and (Close <= High);
+
+  saldoCVD := 0;
+  compra := 0;
+  venda := 0;
+  valorRSI := 0;
+  valorBOP := 0;
+  if configValida and graficoValido then
+  begin
+    if HabilitarCVD and configCvd then
+    begin
+      if TipoCVD = 0 then
+        saldoCVD := AccAgressSaldo(0)
+      else if TipoCVD = 1 then
+        saldoCVD := AccAgressSaldo(1)
+      else
+        saldoCVD := AccAgressSaldo(2);
+      compra := AgressionVolBuy;
+      venda := AgressionVolSell;
+    end;
+    // Calcular os indicadores nativos desde o início do histórico.
+    if HabilitarRSI and configRsi then
+      valorRSI := RSI(PeriodoRSI, TipoRSI);
+    if HabilitarBalancaPoder and configBop then
+      valorBOP := BalanceOfPower(PeriodoBOP, TipoMediaBOP);
+  end;
+
+  cvdValido := precoValido and HabilitarCVD and configCvd
+    and (compra >= 0) and (venda >= 0) and ((compra + venda) > 0);
+  rsiValido := precoValido and HabilitarRSI and configRsi and (CurrentBar >= PeriodoRSI)
+    and (valorRSI >= 0) and (valorRSI <= 100);
+  bopValido := precoValido and HabilitarBalancaPoder and configBop and (CurrentBar + 1 >= PeriodoBOP)
+    and (valorBOP >= -1) and (valorBOP <= 1);
+
+  // A barra em formação fornece apenas data/hora para publicar os eventos fechados.
+  mesmoTrechoPreco := False;
+  seqCvdAnterior := 0;
+  seqRsiAnterior := 0;
+  seqBopAnterior := 0;
+  if CurrentBar > 0 then
+  begin
+    mesmoTrechoPreco := horarioValido and precoValido[1] and (dataBarra = dataBarra[1])
+      and (minutoBarra = minutoBarra[1] + periodoGrafico);
+    seqCvdAnterior := seqCvd[1];
+    seqRsiAnterior := seqRsi[1];
+    seqBopAnterior := seqBop[1];
+  end;
+
+  seqPreco := 0;
+  seqCvd := 0;
+  seqRsi := 0;
+  seqBop := 0;
+  if precoValido then
+  begin
+    seqPreco := 1;
+    if mesmoTrechoPreco then
+      seqPreco := seqPreco[1] + 1;
+  end;
+  if cvdValido then
+  begin
+    seqCvd := 1;
+    if mesmoTrechoPreco then
+      seqCvd := seqCvdAnterior + 1;
+  end;
+  if rsiValido then
+  begin
+    seqRsi := 1;
+    if mesmoTrechoPreco then
+      seqRsi := seqRsiAnterior + 1;
+  end;
+  if bopValido then
+  begin
+    seqBop := 1;
+    if mesmoTrechoPreco then
+      seqBop := seqBopAnterior + 1;
+  end;
+
+  // Preservar o diagnóstico do último topo CVD dentro do trecho de fluxo.
+  estadoDiagTopo := DiagSemPivo;
+  horaDiagTopo := 0;
+  precoDiag1 := 0;
+  precoDiag2 := 0;
+  cvdDiag1 := 0;
+  cvdDiag2 := 0;
+  if mesmoTrechoPreco and (seqCvdAnterior > 0) then
+  begin
+    estadoDiagTopo := estadoDiagTopo[1];
+    horaDiagTopo := horaDiagTopo[1];
+    precoDiag1 := precoDiag1[1];
+    precoDiag2 := precoDiag2[1];
+    cvdDiag1 := cvdDiag1[1];
+    cvdDiag2 := cvdDiag2[1];
+  end;
+
+  // Cada série guarda a origem associada na própria barra de publicação.
+  // Ausência de par é -1, inclusive quando só o preço formou um pivô.
+  parTopoCvd := -1;
+  parFundoCvd := -1;
+  parTopoRsi := -1;
+  parFundoRsi := -1;
+  parTopoBop := -1;
+  parFundoBop := -1;
+
+  pivoPrecoTopo := False;
+  pivoPrecoFundo := False;
+  pivoCvdTopo := False;
+  pivoCvdFundo := False;
+  pivoRsiTopo := False;
+  pivoRsiFundo := False;
+  pivoBopTopo := False;
+  pivoBopFundo := False;
+
+  if configValida and graficoValido and mesmoTrechoPreco then
+  begin
+    lagPivo := PeriodoPivo + 1;
+    if seqPreco[1] >= (2 * PeriodoPivo + 1) then
+    begin
+      pivoPrecoTopo := True;
+      pivoPrecoFundo := DetectarAltista;
+      pivoCvdTopo := seqCvdAnterior >= (2 * PeriodoPivo + 1);
+      pivoCvdFundo := pivoCvdTopo and DetectarAltista;
+      pivoRsiTopo := seqRsiAnterior >= (2 * PeriodoPivo + 1);
+      pivoRsiFundo := pivoRsiTopo and DetectarAltista;
+      pivoBopTopo := seqBopAnterior >= (2 * PeriodoPivo + 1);
+      pivoBopFundo := pivoBopTopo and DetectarAltista;
+      for vizinho := 1 to PeriodoPivo do
+      begin
+        if (High[lagPivo] <= High[lagPivo - vizinho]) or (High[lagPivo] <= High[lagPivo + vizinho]) then
+          pivoPrecoTopo := False;
+        if (Low[lagPivo] >= Low[lagPivo - vizinho]) or (Low[lagPivo] >= Low[lagPivo + vizinho]) then
+          pivoPrecoFundo := False;
+        if (saldoCVD[lagPivo] <= saldoCVD[lagPivo - vizinho]) or (saldoCVD[lagPivo] <= saldoCVD[lagPivo + vizinho]) then
+          pivoCvdTopo := False;
+        if (saldoCVD[lagPivo] >= saldoCVD[lagPivo - vizinho]) or (saldoCVD[lagPivo] >= saldoCVD[lagPivo + vizinho]) then
+          pivoCvdFundo := False;
+        if (valorRSI[lagPivo] <= valorRSI[lagPivo - vizinho]) or (valorRSI[lagPivo] <= valorRSI[lagPivo + vizinho]) then
+          pivoRsiTopo := False;
+        if (valorRSI[lagPivo] >= valorRSI[lagPivo - vizinho]) or (valorRSI[lagPivo] >= valorRSI[lagPivo + vizinho]) then
+          pivoRsiFundo := False;
+        if (valorBOP[lagPivo] <= valorBOP[lagPivo - vizinho]) or (valorBOP[lagPivo] <= valorBOP[lagPivo + vizinho]) then
+          pivoBopTopo := False;
+        if (valorBOP[lagPivo] >= valorBOP[lagPivo - vizinho]) or (valorBOP[lagPivo] >= valorBOP[lagPivo + vizinho]) then
+          pivoBopFundo := False;
+      end;
+    end;
+
+    lagPreco := lagPivo + ToleranciaBarras;
+    if seqPreco[1] >= (lagPreco + PeriodoPivo) then
+      for lado := LadoTopo to LadoFundo do
+      begin
+        if lado = LadoTopo then
+        begin
+          pivoPreco := pivoPrecoTopo[ToleranciaBarras];
+          sinalLado := 1;
+          corSinal := RGB(235, 75, 75);
+          sentidoTexto := "BAIXA";
+          relacaoTexto := " > ";
+          precoAtual := High[lagPreco];
+        end
+        else
+        begin
+          pivoPreco := pivoPrecoFundo[ToleranciaBarras];
+          sinalLado := -1;
+          corSinal := RGB(45, 205, 105);
+          sentidoTexto := "ALTA";
+          relacaoTexto := " < ";
+          precoAtual := Low[lagPreco];
+        end;
+
+        if pivoPreco then
+        begin
+          numeroSinais := 0;
+          nomesSinal := "";
+          detalhesSinal := "";
+          valoresSinal := "";
+          for fonte := FonteCVD to FonteBOP do
+            referenciasDesenhadas[fonte] := -1;
+
+          for fonte := FonteCVD to FonteBOP do
+          begin
+            if fonte = FonteCVD then
+            begin
+              seqFonteAnterior := seqCvdAnterior;
+              nomeFonte := "CVD";
+            end
+            else if fonte = FonteRSI then
+            begin
+              seqFonteAnterior := seqRsiAnterior;
+              nomeFonte := "RSI";
+            end
+            else
+            begin
+              seqFonteAnterior := seqBopAnterior;
+              nomeFonte := "BOP";
+            end;
+
+            if seqFonteAnterior >= (lagPreco + PeriodoPivo) then
+            begin
+              // Apenas os pares das últimas 2*T barras podem consumir um
+              // candidato atual. A referência de preço usa sua própria janela.
+              limiteBusca := Round(Min(Max(MaxBarrasEntrePivos, 2 * ToleranciaBarras),
+                seqFonteAnterior - lagPreco - PeriodoPivo));
+              ultimaOrigem := -1;
+              lagPrecoAnterior := -1;
+              lagFonteAnterior := -1;
+              melhorNivel := 0;
+              referenciaConsecutivaEncontrada := False;
+
+              for buscaReferencia := 1 to limiteBusca do
+              begin
+                if lado = LadoTopo then
+                begin
+                  if fonte = FonteCVD then
+                    origemPareada := parTopoCvd[buscaReferencia]
+                  else if fonte = FonteRSI then
+                    origemPareada := parTopoRsi[buscaReferencia]
+                  else
+                    origemPareada := parTopoBop[buscaReferencia];
+                end
+                else
+                begin
+                  if fonte = FonteCVD then
+                    origemPareada := parFundoCvd[buscaReferencia]
+                  else if fonte = FonteRSI then
+                    origemPareada := parFundoRsi[buscaReferencia]
+                  else
+                    origemPareada := parFundoBop[buscaReferencia];
+                end;
+
+                if (buscaReferencia <= 2 * ToleranciaBarras) and (origemPareada > ultimaOrigem) then
+                  ultimaOrigem := origemPareada;
+
+                if buscaReferencia <= MaxBarrasEntrePivos then
+                begin
+                  lagReferencia := lagPreco + buscaReferencia;
+                  if ModoComparacao = ComparacaoEstrutural then
+                  begin
+                    if origemPareada >= 0 then
+                    begin
+                      if lado = LadoTopo then
+                        nivelReferencia := High[lagReferencia]
+                      else
+                        nivelReferencia := -Low[lagReferencia];
+                      // Em empate, manter o par mais recente.
+                      if (lagPrecoAnterior < 0) or (nivelReferencia > melhorNivel) then
+                      begin
+                        melhorNivel := nivelReferencia;
+                        lagPrecoAnterior := lagReferencia;
+                        lagFonteAnterior := CurrentBar - origemPareada;
+                      end;
+                    end;
+                  end
+                  else if not referenciaConsecutivaEncontrada then
+                  begin
+                    if lado = LadoTopo then
+                      pivoPrecoAnterior := pivoPrecoTopo[ToleranciaBarras + buscaReferencia]
+                    else
+                      pivoPrecoAnterior := pivoPrecoFundo[ToleranciaBarras + buscaReferencia];
+                    if pivoPrecoAnterior then
+                    begin
+                      referenciaConsecutivaEncontrada := True;
+                      if origemPareada >= 0 then
+                      begin
+                        lagPrecoAnterior := lagReferencia;
+                        lagFonteAnterior := CurrentBar - origemPareada;
+                      end;
+                    end;
+                  end;
+                end;
+              end;
+
+              melhorLag := -1;
+              melhorDist := ToleranciaBarras + 1;
+              for deslocamento := 0 to 2 * ToleranciaBarras do
+              begin
+                lagFonte := lagPivo + deslocamento;
+                distancia := Abs(lagFonte - lagPreco);
+                if seqFonteAnterior >= (lagFonte + PeriodoPivo) then
+                begin
+                  if lado = LadoTopo then
+                  begin
+                    if fonte = FonteCVD then
+                      pivoFonte := pivoCvdTopo[deslocamento]
+                    else if fonte = FonteRSI then
+                      pivoFonte := pivoRsiTopo[deslocamento]
+                    else
+                      pivoFonte := pivoBopTopo[deslocamento];
+                  end
+                  else
+                  begin
+                    if fonte = FonteCVD then
+                      pivoFonte := pivoCvdFundo[deslocamento]
+                    else if fonte = FonteRSI then
+                      pivoFonte := pivoRsiFundo[deslocamento]
+                    else
+                      pivoFonte := pivoBopFundo[deslocamento];
+                  end;
+                  if pivoFonte and (CurrentBar - lagFonte > ultimaOrigem) and (distancia <= melhorDist) then
+                  begin
+                    melhorLag := lagFonte;
+                    melhorDist := distancia;
+                  end;
+                end;
+              end;
+
+              if (fonte = FonteCVD) and (lado = LadoTopo) then
+              begin
+                horaDiagTopo := horaBarra[lagPreco];
+                estadoDiagTopo := DiagSemCvd;
+                if melhorLag >= 0 then
+                  estadoDiagTopo := DiagSemReferencia;
+              end;
+
+              if melhorLag >= 0 then
+              begin
+                origemPareada := CurrentBar - melhorLag;
+                if lado = LadoTopo then
+                begin
+                  if fonte = FonteCVD then
+                    parTopoCvd := origemPareada
+                  else if fonte = FonteRSI then
+                    parTopoRsi := origemPareada
+                  else
+                    parTopoBop := origemPareada;
+                end
+                else
+                begin
+                  if fonte = FonteCVD then
+                    parFundoCvd := origemPareada
+                  else if fonte = FonteRSI then
+                    parFundoRsi := origemPareada
+                  else
+                    parFundoBop := origemPareada;
+                end;
+
+                if lagPrecoAnterior > lagPreco then
+                begin
+                  if lado = LadoTopo then
+                    precoReferencia := High[lagPrecoAnterior]
+                  else
+                    precoReferencia := Low[lagPrecoAnterior];
+
+                  if fonte = FonteCVD then
+                  begin
+                    valorFonteAnterior := saldoCVD[lagFonteAnterior];
+                    valorFonteAtual := saldoCVD[melhorLag];
+                    valorPublicacao := saldoCVD[1];
+                  end
+                  else if fonte = FonteRSI then
+                  begin
+                    valorFonteAnterior := valorRSI[lagFonteAnterior];
+                    valorFonteAtual := valorRSI[melhorLag];
+                    valorPublicacao := valorRSI[1];
+                  end
+                  else
+                  begin
+                    valorFonteAnterior := valorBOP[lagFonteAnterior];
+                    valorFonteAtual := valorBOP[melhorLag];
+                    valorPublicacao := valorBOP[1];
+                  end;
+
+                  divergencia := (sinalLado * (precoAtual - precoReferencia) > 0)
+                    and (sinalLado * (valorFonteAnterior - valorFonteAtual) > 0);
+                  if (fonte = FonteCVD) and (lado = LadoTopo) then
+                  begin
+                    precoDiag1 := precoReferencia;
+                    precoDiag2 := precoAtual;
+                    cvdDiag1 := valorFonteAnterior;
+                    cvdDiag2 := valorFonteAtual;
+                    if divergencia then
+                      estadoDiagTopo := DiagDivergencia
+                    else if precoAtual <= precoReferencia then
+                      estadoDiagTopo := DiagSemHH
+                    else
+                      estadoDiagTopo := DiagSemLH;
+                  end;
+
+                  if divergencia and ((ModoExibicao = ModoPreco) or (ModoExibicao = fonte)) then
+                  begin
+                    casasDecimais := 2;
+                    if fonte = FonteBOP then
+                      casasDecimais := 4;
+                    comparacaoTexto := FloatToString(valorFonteAnterior, casasDecimais) + relacaoTexto
+                      + FloatToString(valorFonteAtual, casasDecimais);
+
+                    desenharLinha := MostrarLinhas;
+                    if ModoExibicao = ModoPreco then
+                    begin
+                      if numeroSinais = 0 then
+                      begin
+                        nomesSinal := nomeFonte;
+                        detalhesSinal := nomeFonte + " " + comparacaoTexto;
+                        valoresSinal := comparacaoTexto;
+                      end
+                      else
+                      begin
+                        nomesSinal := nomesSinal + " + " + nomeFonte;
+                        detalhesSinal := detalhesSinal + " | " + nomeFonte + " " + comparacaoTexto;
+                      end;
+                      numeroSinais := numeroSinais + 1;
+
+                      lagLinha1 := lagPrecoAnterior;
+                      lagLinha2 := lagPreco;
+                      linhaValor1 := precoReferencia;
+                      linhaValor2 := precoAtual;
+                      // O pivô de preço atual é comum a todas as fontes deste lado.
+                      if fonte > FonteCVD then
+                        for fonteAnterior := FonteCVD to fonte - 1 do
+                          if referenciasDesenhadas[fonteAnterior] = lagLinha1 then
+                            desenharLinha := False;
+                      referenciasDesenhadas[fonte] := lagLinha1;
+                    end
+                    else
+                    begin
+                      lagLinha1 := lagFonteAnterior;
+                      lagLinha2 := melhorLag;
+                      linhaValor1 := valorFonteAnterior;
+                      linhaValor2 := valorFonteAtual;
+                      rotuloSinal := nomeFonte + " DIV " + sentidoTexto + " | " + comparacaoTexto;
+                      PlotText(rotuloSinal, corSinal, 3, 10, valorPublicacao);
+                    end;
+
+                    if desenharLinha then
+                    begin
+                      linhaData1 := dataBarra[lagLinha1];
+                      linhaData2 := dataBarra[lagLinha2];
+                      linhaHora1 := horaBarra[lagLinha1];
+                      linhaHora2 := horaBarra[lagLinha2];
+                      LineSegment(linhaValor1, linhaValor2, linhaData1, linhaData2, False,
+                        "", corSinal, 2, 0, 10, 0, linhaHora1, linhaHora2);
+                    end;
+                  end;
+                end;
+              end;
+            end;
+          end;
+
+          if (ModoExibicao = ModoPreco) and (numeroSinais > 0) then
+          begin
+            if numeroSinais = 1 then
+              rotuloSinal := nomesSinal + " DIV " + sentidoTexto + " | " + valoresSinal
+            else
+              rotuloSinal := nomesSinal + " DIV " + sentidoTexto + " | " + detalhesSinal;
+            if lado = LadoTopo then
+              valorPublicacao := High[1]
+            else
+              valorPublicacao := Low[1];
+            PlotText(rotuloSinal, corSinal, 3, 10, valorPublicacao);
+          end;
+        end;
+      end;
+  end;
+
+  if (ModoExibicao = FonteCVD) and cvdValido and (not LastBarOnChart) then
+  begin
+    Plot(saldoCVD);
+    SetPlotColor(1, RGB(120, 170, 240));
+  end
+  else if (ModoExibicao = FonteRSI) and rsiValido and (not LastBarOnChart) then
+  begin
+    Plot(valorRSI);
+    SetPlotColor(1, RGB(170, 125, 245));
+  end
+  else if (ModoExibicao = FonteBOP) and bopValido and (not LastBarOnChart) then
+  begin
+    Plot(valorBOP);
+    SetPlotColor(1, RGB(225, 175, 90));
+  end
+  else
+    NoPlot(1);
+
+  if MostrarDiagnostico and LastBarOnChart then
+  begin
+    diagnosticoTotal := "";
+    for fonte := FonteCVD to FonteBOP do
+    begin
+      casasDecimais := 2;
+      if fonte = FonteCVD then
+      begin
+        nomeFonte := "CVD";
+        fonteHabilitada := HabilitarCVD;
+        configFonteValida := configCvd;
+        seqFonteAnterior := seqCvdAnterior;
+        ultimoValorFonte := saldoCVD;
+        if CurrentBar > 0 then
+          ultimoValorFonte := saldoCVD[1];
+      end
+      else if fonte = FonteRSI then
+      begin
+        nomeFonte := "RSI";
+        fonteHabilitada := HabilitarRSI;
+        configFonteValida := configRsi;
+        seqFonteAnterior := seqRsiAnterior;
+        ultimoValorFonte := valorRSI;
+        if CurrentBar > 0 then
+          ultimoValorFonte := valorRSI[1];
+      end
+      else
+      begin
+        nomeFonte := "BOP";
+        fonteHabilitada := HabilitarBalancaPoder;
+        configFonteValida := configBop;
+        seqFonteAnterior := seqBopAnterior;
+        casasDecimais := 4;
+        ultimoValorFonte := valorBOP;
+        if CurrentBar > 0 then
+          ultimoValorFonte := valorBOP[1];
+      end;
+
+      if (ModoExibicao = fonte) or ((ModoExibicao = ModoPreco) and fonteHabilitada) then
+      begin
+        diagnosticoDados := nomeFonte + " DIAG | ";
+        if (not configValida) or (not configFonteValida) then
+          diagnosticoFonte := diagnosticoDados + "CONFIG INVALIDA"
+        else if not graficoValido then
+          diagnosticoFonte := diagnosticoDados + "GRAFICO INCOMPATIVEL"
+        else if not fonteHabilitada then
+          diagnosticoFonte := diagnosticoDados + "FONTE DESABILITADA"
+        else if (CurrentBar = 0) or ((fonte = FonteRSI) and (CurrentBar <= PeriodoRSI))
+          or ((fonte = FonteBOP) and (CurrentBar < PeriodoBOP)) then
+          diagnosticoFonte := diagnosticoDados + "SEM HISTORICO"
+        else if seqFonteAnterior = 0 then
+          diagnosticoFonte := diagnosticoDados + "DADOS FECHADOS INVALIDOS"
+        else if not mesmoTrechoPreco then
+          diagnosticoFonte := diagnosticoDados + "REINICIO DO TRECHO"
+        else
+          diagnosticoFonte := diagnosticoDados + "SEQ=" + FloatToString(seqFonteAnterior, 0)
+            + " | " + nomeFonte + "=" + FloatToString(ultimoValorFonte, casasDecimais);
+
+        if ModoExibicao = ModoPreco then
+        begin
+          if diagnosticoTotal <> "" then
+            diagnosticoTotal := diagnosticoTotal + " | ";
+          diagnosticoTotal := diagnosticoTotal + diagnosticoFonte;
+          if fonte = FonteCVD then
+          begin
+            diagnosticoTopo := "CVD TOPO | SEM PIVO CONFIRMADO";
+            if estadoDiagTopo <> DiagSemPivo then
+            begin
+              diagnosticoTopo := "CVD TOPO " + FloatToString(horaDiagTopo, 0);
+              if estadoDiagTopo = DiagSemCvd then
+                diagnosticoTopo := diagnosticoTopo + " | SEM PIVO CVD"
+              else if estadoDiagTopo = DiagSemReferencia then
+                diagnosticoTopo := diagnosticoTopo + " | SEM REFERENCIA"
+              else
+              begin
+                diagnosticoTopo := diagnosticoTopo + " | P " + FloatToString(precoDiag1, 2) + "/" + FloatToString(precoDiag2, 2)
+                  + " | CVD " + FloatToString(cvdDiag1, 2) + "/" + FloatToString(cvdDiag2, 2);
+                if estadoDiagTopo = DiagDivergencia then
+                  diagnosticoTopo := diagnosticoTopo + " | DIV"
+                else if estadoDiagTopo = DiagSemHH then
+                  diagnosticoTopo := diagnosticoTopo + " | SEM HH"
+                else
+                  diagnosticoTopo := diagnosticoTopo + " | CVD SEM LH";
+              end;
+            end;
+            diagnosticoTotal := diagnosticoTotal + " | " + diagnosticoTopo;
+          end;
+        end
+        else
+          PlotText(diagnosticoFonte, RGB(180, 185, 195), 3, 9, ultimoValorFonte);
+      end;
+    end;
+
+    if ModoExibicao = ModoPreco then
+    begin
+      if diagnosticoTotal = "" then
+        diagnosticoTotal := "DIV DIAG | SEM FONTES HABILITADAS";
+      PlotText(diagnosticoTotal, RGB(180, 185, 195), 0, 9);
+    end
+    else if not configValida then
+    begin
+      if (ModoExibicao < ModoPreco) or (ModoExibicao > FonteBOP) or (ModoExibicao <> Round(ModoExibicao)) then
+        PlotText("DIV DIAG | CONFIG INVALIDA", RGB(180, 185, 195), 0, 9);
+    end;
+  end;
+end;

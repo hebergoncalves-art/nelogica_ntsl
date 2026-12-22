@@ -36,7 +36,7 @@ $regra = Substituir-Ancora $regra "begin`n  compra := AgressionVolBuy;" $leitura
 $regra = Substituir-Ancora $regra "    if not LastBarOnChart then`n    begin`n" "    if not LastBarOnChart then`n    begin`n      avaliacaoFechada := 1;`n"
 
 $publicacao = @'
-      if cor >= 0 then
+      if (cor >= 0) and (ladoPublicado <> 0) then
         corAlarmeConfirmada := cor;
     end
     else
@@ -60,7 +60,23 @@ $publicacao = @'
       end;
     end;
 '@
-$regra = Substituir-Ancora $regra "      if cor >= 0 then`n        PaintBar(cor);`n    end;`n" "$publicacao`n"
+$ancoraVisual = @'
+      // PUBLICACAO VISUAL
+      if cor >= 0 then
+      begin
+        PaintBar(cor);
+        if (ladoPublicado = 0) or MostrarRotulos then
+        begin
+          if ladoPublicado = 1 then
+            PlotText(rotulo, cor, 0, fonteRotulo)
+          else
+            PlotText(rotulo, cor, 2, fonteRotulo);
+        end;
+      end;
+    end;
+'@
+$ancoraVisual = $ancoraVisual.Replace("`r`n", "`n")
+$regra = Substituir-Ancora $regra $ancoraVisual $publicacao
 
 $caminho = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destino)
 $bytes = [Text.Encoding]::UTF8.GetBytes($regra)

@@ -66,17 +66,21 @@ function compile(source) {
     assert.match(token, /^\d+(?:\.\d+)?$/);
     return Number(token);
   }
-  want('const');
-  while (!eat('input')) {
-    const name = take();
-    want('=');
-    constants[name] = value(take());
-    want(';');
+  if (eat('const')) {
+    while (peek() !== 'input') {
+      const name = take();
+      want('=');
+      constants[name] = value(take());
+      want(';');
+    }
   }
+  want('input');
   while (!eat('var')) {
     const name = take();
     want('(');
-    inputs[name] = value(take());
+    const negative = eat('-');
+    const inputValue = value(take());
+    inputs[name] = negative ? -inputValue : inputValue;
     want(')');
     want(';');
   }
@@ -116,9 +120,10 @@ function compile(source) {
     const args = [];
     if (!eat(')')) {
       do {
-        if ((name === 'highest' || name === 'lowest') && args.length === 0) {
+        if ((name === 'highest' || name === 'lowest' || name === 'summation') && args.length === 0) {
           const field = take();
           assertFunctionScope(field);
+          if (variables.has(field)) series.add(field);
           args.push(quoted(field));
         } else {
           args.push(expr());
@@ -285,7 +290,7 @@ function runtime(program, bars, overrides = {}, tick = 1) {
       if (Object.hasOwn(candleFields, name)) return bars[index - lag]?.[candleFields[name]] ?? 0;
       if (Object.hasOwn(inputs, name)) return inputs[name];
       if (Object.hasOwn(constants, name)) return constants[name];
-      if (/^cl\w+$/.test(name)) return name;
+      if (!values.has(name) && /^cl\w+$/.test(name)) return name;
       assert.ok(values.has(name), name);
       if (series.has(name)) return values.get(name)[index - lag] ?? defaultValue(variables.get(name).type);
       return values.get(name);
@@ -313,6 +318,11 @@ function runtime(program, bars, overrides = {}, tick = 1) {
       if (name === 'getasset') return 'WIN';
       if (name === 'graphicinterval') return 1;
       if (name === 'graphicoffset') return 5;
+      if (name === 'currentbar') return index;
+      if (name === 'calctime') {
+        const minutes = (Math.trunc(args[0] / 100) * 60 + args[0] % 100 + args[1] + 1440) % 1440;
+        return Math.trunc(minutes / 60) * 100 + minutes % 60;
+      }
       if (name === 'calcdate') return calcDate(...args);
       if (name === 'dayofweek') return ntslDate(args[0]).getUTCDay();
       if (name === 'rgb') return args[0] + 256 * args[1] + 65536 * args[2];
@@ -323,7 +333,13 @@ function runtime(program, bars, overrides = {}, tick = 1) {
         for (let lag = 1; lag < count; lag++) result = select(result, model.get(field, lag));
         return result;
       }
-      assert.match(name, /^(plot[234n]?|plottext|noplot|setplotcolor|setplotwidth|horizontallinecustom|linesegment|alert)$/);
+      if (name === 'summation') {
+        const [field, count] = args;
+        let result = 0;
+        for (let lag = 0; lag < count; lag++) result += model.get(field, lag);
+        return result;
+      }
+      assert.match(name, /^(paintbar|plot[234n]?|plottext|noplot|setplotcolor|setplotwidth|horizontallinecustom|linesegment|alert)$/);
       drawing.push([name, ...args]);
       return 0;
     },
@@ -362,6 +378,11 @@ const integrationDefaults = {
   habilitarmapaliquidez: false, minutosopeningrange: 30, faixaproximidadelqticks: 1, mostrarqualidadepoi: false,
   periodorvolmapa: 60,
   mostrartelemetria: false, tamanhofontetelemetria: 10, rotulosdetalhadossmc: true, recuoresumobarras: 64,
+  modoancoravwapbos: 0, mostrarvwapobswingqualidade: false, mindispvwapob: 1,
+  mincorpovwapob: 0.65, minrvolvwapob: 1.2,
+  mostrarvwaptodosobswing: false,
+  desenharvwapobdesdeorigem: true,
+  maxsegmentosvwapob: 60,
 };
 // As regressões executam a lógica atual com os defaults anteriores.
 const updated = { ...integrated, inputs: { ...acceptedManagedBB.inputs, ...integrationDefaults } };
@@ -468,6 +489,33 @@ function stageFacts(model, bar, rows) {
     const values = { faixa: lane, origem: origin, ref, nascimento: birth, estado: state, lo: price,
       hi, brutolo: previousBias, brutohi: lane % 2 === 1 ? 1 : -1 };
     for (const [field, value] of Object.entries(values)) model.set('smcevento' + field, value, slot);
+  });
+}
+
+function stageConfirmedSwingBlocks(model, bars, bar, rows, blocks) {
+  for (const { lane, origin, ref = -1, price, hi = price, state = 1, birth = bar } of rows) {
+    if (lane !== 11 && lane !== 12) continue;
+    const position = blocks.findIndex((block) => block.lane === lane && block.birth === birth);
+    if (state === 0) {
+      if (position < 0) blocks.push({ lane, origin, ref, price, hi, birth });
+      else blocks[position] = { lane, origin, ref, price, hi, birth };
+    } else if ((state === 2 || state === 3) && position >= 0) blocks.splice(position, 1);
+  }
+  const frame = bar % 3;
+  const list = frame * 2 + 1;
+  const base = list * model.get('capacidadeblocos');
+  model.set('carimbosblocos', bar + 1, frame);
+  model.set('quantidadesblocos', blocks.length, list);
+  blocks.forEach((block, position) => {
+    const slot = base + position + 1;
+    model.set('direcoes', block.lane === 11 ? 1 : -1, slot);
+    model.set('datasblocos', bars[block.origin][4], slot);
+    model.set('horasblocos', bars[block.origin][5], slot);
+    model.set('criacoesblocos', block.birth, slot);
+    model.set('inferioresblocos', block.price, slot);
+    model.set('superioresblocos', block.hi, slot);
+    model.set('smcorigemob', block.origin, slot);
+    model.set('smcpivoob', block.ref, slot);
   });
 }
 
@@ -603,8 +651,11 @@ function liquidityFixture(rows, entries, { config = {}, historical = false, repe
   }
   const model = runtime(program, bars, { PeriodoSwing: 500, HabilitarCapturasLiquidez: true,
     MostrarCapturasLiquidez: true, ...config }, tick);
+  const swingBlocks = [];
   const trace = bars.map((_, index) => {
     if (index > 0 && model.get('smccalcula')) stageFacts(model, index - 1, entries[index - 1] ?? []);
+    if (index > 0 && config.MostrarVWAPTodosOBSwing)
+      stageConfirmedSwingBlocks(model, bars, index - 1, entries[index - 1] ?? [], swingBlocks);
     before(model, index);
     const last = !historical || index === bars.length - 1;
     const drawing = model.step(index, last);
@@ -628,6 +679,45 @@ function expectVwap(drawing, plot, bars, origin, current) {
   }, [0, 0]);
   assert.ok(Math.abs(points[0][1] - value / weight) < 1e-9);
   assert.ok(drawing.some(([action, slot]) => action === 'noplot' && slot === (plot % 2 === 0 ? plot - 1 : plot + 1)));
+}
+
+const obVwapGreen = 128 * 256;
+const obVwapRed = 255;
+
+function obVwapSegments(drawing) {
+  return segments(drawing).filter((line) => (line[6] === '' || /^VWAP S\d+$/.test(line[6])) &&
+    (line[7] === obVwapGreen || line[7] === obVwapRed) && line[8] === 2 && line[9] === 0);
+}
+
+function obVwapCurves(drawing) {
+  const curves = [];
+  for (const line of obVwapSegments(drawing)) {
+    const curve = curves.at(-1);
+    const previous = curve?.at(-1);
+    if (previous && previous[7] === line[7] && previous[2] === line[1] &&
+      previous[4] === line[3] && previous[13] === line[12]) curve.push(line);
+    else curves.push([line]);
+  }
+  return curves;
+}
+
+function obVwapValue(bars, origin, current) {
+  const [sum, volume] = bars.slice(origin, current + 1).reduce(([sum, volume], row) =>
+    [sum + (row[1] + row[2] + row[3]) / 3 * row[7], volume + row[7]], [0, 0]);
+  return sum / volume;
+}
+
+function expectOBVwap(drawing, color, bars, origin, current, start = origin) {
+  const curve = obVwapCurves(drawing).find((candidate) => {
+    const first = candidate[0];
+    const last = candidate.at(-1);
+    return first[7] === color && first[3] === bars[start][4] && first[12] === bars[start][5] &&
+      last[4] === bars[current][4] && last[13] === bars[current][5] &&
+      Math.abs(first[1] - obVwapValue(bars, origin, start)) < 1e-8;
+  });
+  assert.ok(curve, `curva OB desde ${start} até ${current} (origem ${origin}, cor ${color})`);
+  assert.ok(Math.abs(curve.at(-1)[2] - obVwapValue(bars, origin, current)) < 1e-8);
+  return curve;
 }
 
 function liquidityArchive(model, sides = [1, 2]) {
@@ -1326,6 +1416,341 @@ const cases = {
     }
     return 'BOS externo espelhado, buffer tardio, exclusão de CHoCH e ruptura interna';
   },
+  V06() {
+    const rows = [[100, 105, 95, 100], [100, 110, 98, 105], [101, 105, 90, 100],
+      [100, 111, 90, 110], [110, 112, 105, 111], [111, 114, 85, 112],
+      [112, 115, 111, 113], [113, 116, 112, 114], [114, 117, 113, 115]];
+    for (const direction of [1, -1]) {
+      const side = direction === 1 ? 3 : 4;
+      const prices = rows.map(([o, h, l, c], index) =>
+        [...(direction === 1 ? [o, h, l, c] : [200 - o, 200 - l, 200 - h, 200 - c]), 0, index + 1]);
+      const events = { 3: [fact(side, 1, direction === 1 ? 110 : 90)],
+        4: [fact(side + 4, 1, direction === 1 ? 110 : 90, direction)] };
+      const config = { MostrarVWAPBOS: true, ModoAncoraVWAPBOS: 1, BufferRupturaSMCTicks: 3,
+        HabilitarCapturasLiquidez: false };
+      const structural = liquidityFixture(prices, events, { program: integrated, config, repeat: true });
+      assert.ok(structural.trace.slice(0, 7).every((drawing) => vwapPlots(drawing).length === 0));
+      expectVwap(structural.trace[7], 5, structural.bars, 2, 7);
+      expectVwap(structural.trace[8], 5, structural.bars, 2, 8);
+      const reload = liquidityFixture(prices, events, { program: integrated, config, historical: true });
+      assert.deepEqual(structural.trace.map(vwapPlots), reload.trace.map(vwapPlots));
+      const legacy = liquidityFixture(prices, events, { program: integrated,
+        config: { ...config, ModoAncoraVWAPBOS: 0 } });
+      expectVwap(legacy.trace[7], 5, legacy.bars, 4, 7);
+      const rapid = liquidityFixture(prices, events, { program: integrated,
+        config: { ...config, BufferRupturaSMCTicks: 1 } });
+      assert.ok(rapid.trace.slice(0, 5).every((drawing) => vwapPlots(drawing).length === 0));
+      expectVwap(rapid.trace[5], 5, rapid.bars, 2, 5);
+    }
+    return 'extremo anterior ao BOS espelhado, congela no cruzamento apesar de mínima posterior, modo original e recarga';
+  },
+  V07() {
+    const rows = Array.from({ length: 31 }, () => [100, 105, 95, 100, 0, 10]);
+    rows[22] = [100, 105, 94, 100, 0, 10];
+    rows[23] = [100, 104, 95, 100, 0, 10];
+    rows[24] = [100, 115, 100, 112, 0, 30];
+    rows[25] = [112, 116, 109, 113, 0, 10];
+    rows[26] = [114, 120, 110, 115, 0, 10];
+    rows[27] = [115, 118, 100, 114, 0, 10];
+    rows[28] = [114, 116, 93, 95, 0, 10];
+    const config = { MostrarVWAPOBSwingQualidade: true, MostrarQualidadePOI: false,
+      PeriodoATRSMC: 2, BufferRupturaSMCTicks: 1, MostrarBlocosSwing: false, HabilitarCapturasLiquidez: false,
+      AlertasFVG: false };
+    const events = { 23: [fact(3, 21, 104)],
+      24: [fact(7, 21, 104, -1), { ...fact(11, 22, 94), hi: 105, ref: 21, state: 0 }],
+      28: [{ ...fact(11, 22, 94), hi: 105, ref: 21, state: 2, birth: 24 }] };
+    const run = (prices, facts, overrides = {}) => liquidityFixture(prices, facts, {
+      program: integrated, config: { ...config, ...overrides }, repeat: true });
+    const qualified = run(rows, events);
+    assert.ok(qualified.trace.slice(0, 25).every((drawing) => !obVwapCurves(drawing).length));
+    expectOBVwap(qualified.trace[25], obVwapGreen, qualified.bars, 22, 25);
+    expectOBVwap(qualified.trace[28], obVwapGreen, qualified.bars, 22, 28);
+    assert.deepEqual(obVwapCurves(qualified.trace[29]), []);
+    assert.ok(qualified.trace.every((drawing) => segments(drawing).every((line) => !line[6].startsWith('Qualidade '))));
+    for (const flags of [{ MostrarVWAPOBSwingQualidade: false }, { ModoFaixaOB: 1 }, { MinRVOLVWAPOB: 4 },
+      { MinDispVWAPOB: 2 }, { MinCorpoVWAPOB: 0.95 }]) {
+      assert.ok(run(rows, events, flags).trace.every((drawing) => !obVwapCurves(drawing).length));
+    }
+    return 'OB swing qualificado por CHoCH, vínculo por origem do alvo, remoção causal, filtros e opção independente';
+  },
+  V08() {
+    const rows = Array.from({ length: 34 }, () => [100, 105, 95, 100, 0, 10]);
+    rows[23] = [100, 104, 94, 100, 0, 10];
+    rows[24] = [100, 115, 100, 112, 0, 10];
+    rows[25] = [112, 125, 110, 120, 0, 10];
+    rows[26] = [120, 122, 113, 118, 0, 10];
+    rows[27] = [118, 123, 114, 118, 0, 10];
+    rows[28] = [118, 119, 101, 104, 0, 30];
+    rows[29] = [104, 105, 99, 102, 0, 10];
+    rows[30] = [102, 106, 98, 105, 0, 10];
+    rows[31] = [105, 126, 102, 124, 0, 10];
+    rows[32] = [124, 126, 119, 123, 0, 10];
+    const events = { 22: [fact(4, 20, 95)], 23: [fact(3, 21, 104)],
+      24: [fact(7, 21, 104, 1), { ...fact(11, 23, 94), hi: 104, ref: 21, state: 0 }],
+      26: [fact(4, 25, 110)],
+      28: [fact(8, 25, 110, -1), { ...fact(12, 27, 114), hi: 123, ref: 25, state: 0 }],
+      31: [{ ...fact(12, 27, 114), hi: 123, ref: 25, state: 2, birth: 28 }] };
+    const config = { MostrarVWAPOBSwingQualidade: true, MostrarQualidadePOI: false, PeriodoATRSMC: 2,
+      BufferRupturaSMCTicks: 8, HabilitarCapturasLiquidez: false, AlertasFVG: false };
+    const run = (overrides = {}, historical = false) => liquidityFixture(rows, events, {
+      program: integrated, config: { ...config, ...overrides }, repeat: true, historical });
+    const both = run();
+    expectOBVwap(both.trace[25], obVwapGreen, both.bars, 23, 25);
+    assert.equal(obVwapCurves(both.trace[29]).length, 1);
+    assert.equal(obVwapCurves(both.trace[30]).length, 2);
+    expectOBVwap(both.trace[30], obVwapGreen, both.bars, 23, 30);
+    expectOBVwap(both.trace[30], obVwapRed, both.bars, 27, 30);
+    expectOBVwap(both.trace[32], obVwapGreen, both.bars, 23, 32);
+    assert.deepEqual(obVwapSegments(both.trace.at(-1)), obVwapSegments(run({}, true).trace.at(-1)));
+    const limited = run({ QuantidadeBlocosSwing: 1 });
+    expectOBVwap(limited.trace[25], obVwapGreen, limited.bars, 23, 25);
+    expectOBVwap(limited.trace[30], obVwapRed, limited.bars, 27, 30);
+    expectOBVwap(limited.trace[32], obVwapGreen, limited.bars, 23, 32);
+    const combined = run({ MostrarVWAPBOS: true, ModoAncoraVWAPBOS: 1 });
+    assert.deepEqual(combined.trace.map(obVwapSegments), both.trace.map(obVwapSegments));
+    assert.ok(combined.trace[30].some(([action, plot]) => action === 'plotn' && plot >= 5 && plot <= 6));
+    both.bars[33][7] = 42;
+    expectOBVwap(both.model.step(33), obVwapGreen, both.bars, 23, 33);
+    expectOBVwap(both.model.step(33), obVwapGreen, both.bars, 23, 33);
+    return 'captura substitui RVOL, VWAPs de compra/venda simultâneas, qualificação tardia, limite, retorno sem repaint e combinação BOS';
+  },
+  V09() {
+    // O rompimento gerado na barra 374 tem corpo > 1 ATR; o volume reforça esse impulso.
+    const bars = generated(600).map((bar, index) => [...bar.slice(0, 7), index === 374 ? 30 : 10]);
+    const config = { MostrarVWAPOBSwingQualidade: true, MostrarVWAPBOS: true, ModoAncoraVWAPBOS: 1,
+      PeriodoATRSMC: 2, HabilitarCapturasLiquidez: false, AlertasFVG: false };
+    const live = runtime(integrated, bars, config);
+    const historical = runtime(integrated, bars, config);
+    let seen = 0;
+    bars.forEach((_, index) => {
+      const drawing = live.step(index, true);
+      const historicalDrawing = historical.step(index, index === bars.length - 1);
+      assert.deepEqual(vwapPlots(drawing), vwapPlots(historicalDrawing));
+      if (index === bars.length - 1) assert.deepEqual(obVwapSegments(drawing), obVwapSegments(historicalDrawing));
+      const curves = obVwapCurves(drawing);
+      if (!curves.length) return;
+      if (index % 20 === 0) assert.deepEqual(obVwapSegments(live.step(index, true)), obVwapSegments(drawing));
+      const origins = [11, 12].flatMap((lane) => {
+        const breaks = archived(live, lane - 4);
+        return archived(live, lane).filter((ob) => ob.estado === 0 && breaks.some((event) =>
+          event.qualificacao === 2 && event.nascimento === ob.nascimento && event.origem === ob.ref &&
+          event.barraqualificacao < index)).map((ob) => ob.origem);
+      });
+      const values = origins.map((origin) => obVwapValue(bars, origin, index));
+      for (const curve of curves) assert.ok(values.some((expected) => Math.abs(expected - curve.at(-1)[2]) < 1e-7));
+      seen += curves.length;
+    });
+    assert.ok(seen > 0, 'o detector nativo deve produzir pelo menos uma VWAP de OB qualificado');
+    return `${seen} curvas ativas de VWAP OB em OHLC gerado, associadas a rompimentos qualificados e estáveis em recarga e reavaliação`;
+  },
+  V10() {
+    const rows = [[100, 102, 98, 100, 0, 1], [102, 104, 100, 102, 0, 2],
+      [103, 105, 101, 103, 0, 3], [104, 106, 102, 104, 0, 4], [104, 108, 102, 106, 0, 5],
+      [105, 108, 103, 106, 0, 6], [103, 105, 97, 100, 0, 7], [100, 102, 99, 101, 0, 8]];
+    const events = {
+      1: [{ ...fact(11, 0, 98), hi: 102, ref: 0, state: 0 }],
+      2: [{ ...fact(12, 1, 100), hi: 108, ref: 1, state: 0 },
+        { ...fact(9, 1, 100), hi: 104, ref: 1, state: 0 }],
+      6: [{ ...fact(11, 0, 98), hi: 102, ref: 0, state: 2, birth: 1 }],
+    };
+    const config = { MostrarVWAPTodosOBSwing: true, MostrarBlocosSwing: false,
+      MostrarVWAPOBSwingQualidade: false, MostrarQualidadePOI: false, HabilitarCapturasLiquidez: false,
+      AlertasFVG: false };
+    const run = (overrides = {}, historical = false) => liquidityFixture(rows, events, {
+      program: integrated, config: { ...config, ...overrides }, repeat: true, historical });
+    const all = run();
+    assert.ok(all.trace.slice(0, 2).every((drawing) => !obVwapCurves(drawing).length));
+    expectOBVwap(all.trace[2], obVwapGreen, all.bars, 0, 2);
+    assert.equal(obVwapCurves(all.trace[3]).length, 2);
+    expectOBVwap(all.trace[6], obVwapGreen, all.bars, 0, 6);
+    expectOBVwap(all.trace[6], obVwapRed, all.bars, 1, 6);
+    expectOBVwap(all.trace[7], obVwapRed, all.bars, 1, 7);
+    assert.deepEqual(obVwapSegments(all.trace.at(-1)), obVwapSegments(run({}, true).trace.at(-1)));
+    assert.deepEqual(all.trace.map(obVwapSegments), run({ MostrarVWAPOBSwingQualidade: true, MinDispVWAPOB: 100 }).trace.map(obVwapSegments));
+    assert.ok(run({ MostrarVWAPTodosOBSwing: false, MostrarVWAPOBSwingQualidade: true }).trace
+      .every((drawing) => !obVwapCurves(drawing).length));
+    assert.ok(run({ ModoFaixaOB: 1 }).trace.every((drawing) => !obVwapCurves(drawing).length));
+    const limited = run({ QuantidadeBlocosSwing: 1 });
+    expectOBVwap(limited.trace[2], obVwapGreen, limited.bars, 0, 2);
+    expectOBVwap(limited.trace[3], obVwapRed, limited.bars, 1, 3);
+    return 'todos os OB swing dos dois lados sem ruptura/qualidade, exclusão de interno, limite, remoção, recarga e sem duplicatas';
+  },
+  V11() {
+    const bars = generated(350).map((bar, index) => [...bar.slice(0, 7), index % 7 + 1]);
+    const config = { MostrarVWAPTodosOBSwing: true, MostrarBlocosSwing: true, QuantidadeBlocosSwing: 5,
+      MostrarVWAPOBSwingQualidade: false, HabilitarCapturasLiquidez: false, AlertasFVG: false };
+    const model = runtime(integrated, bars, config);
+    let maximum = 0;
+    const sides = new Set();
+    bars.forEach((_, index) => {
+      const curves = obVwapCurves(model.step(index));
+      const list = (index + 2) % 3 * 2 + 1;
+      const total = index > 0 ? model.element('quantidadesblocos', list) : 0;
+      const blocks = Array.from({ length: Math.min(5, total) }, (_, position) => {
+        const slot = list * model.get('capacidadeblocos') + total - position;
+        return { origem: model.element('smcorigemob', slot), lane: model.element('direcoes', slot) === 1 ? 11 : 12 };
+      });
+      assert.equal(curves.length, blocks.length, `quantidade de OB swing ativos na barra ${index}`);
+      const values = blocks.map(({ origem, lane }) => {
+        sides.add(lane);
+        return obVwapValue(bars, origem, index);
+      }).sort((a, b) => a - b);
+      const actual = curves.map((curve) => curve.at(-1)[2]).sort((a, b) => a - b);
+      actual.forEach((value, position) => assert.ok(Math.abs(value - values[position]) < 1e-7));
+      maximum = Math.max(maximum, curves.length);
+    });
+    assert.ok(maximum >= 2);
+    assert.deepEqual([...sides].sort(), [11, 12]);
+    return `OBs swing gerados por OHLC nos dois lados, até ${maximum} VWAPs simultâneas e valores de todas as zonas ativas`;
+  },
+  V12() {
+    const rows = Array.from({ length: 12 }, (_, index) => [100 + index, 102 + index,
+      98 + index, 100 + index, 0, index + 1]);
+    const events = { 5: [{ ...fact(11, 1, 99), hi: 103, ref: 0, state: 0 }],
+      7: [{ ...fact(12, 3, 101), hi: 105, ref: 2, state: 0 }],
+      10: [{ ...fact(11, 1, 99), hi: 103, ref: 0, state: 2, birth: 5 }] };
+    const config = { MostrarVWAPTodosOBSwing: true, DesenharVWAPOBDesdeOrigem: true,
+      MostrarBlocosSwing: false, HabilitarCapturasLiquidez: false, AlertasFVG: false };
+    const run = (overrides = {}, historical = false) => liquidityFixture(rows, events, {
+      program: integrated, config: { ...config, ...overrides }, repeat: true, historical });
+    const result = run();
+    const expected = (origin, end, color, start = origin) => Array.from({ length: end - start }, (_, offset) => {
+      const bar = start + offset;
+      return [obVwapValue(result.bars, origin, bar), obVwapValue(result.bars, origin, bar + 1),
+        result.bars[bar][4], result.bars[bar + 1][4], color, result.bars[bar][5], result.bars[bar + 1][5]];
+    });
+    const actual = (drawing) => obVwapSegments(drawing).map((line) => [line[1], line[2], line[3], line[4], line[7], line[12], line[13]]);
+    const check = (drawing, expectedSegments) => {
+      const lines = actual(drawing);
+      assert.equal(lines.length, expectedSegments.length);
+      lines.forEach((line, index) => {
+        assert.ok(Math.abs(line[0] - expectedSegments[index][0]) < 1e-8);
+        assert.ok(Math.abs(line[1] - expectedSegments[index][1]) < 1e-8);
+        assert.deepEqual(line.slice(2), expectedSegments[index].slice(2));
+      });
+    };
+    assert.ok(result.trace.slice(0, 6).every((drawing) => !obVwapSegments(drawing).length && !vwapPlots(drawing).length));
+    check(result.trace[6], expected(1, 6, obVwapGreen));
+    check(result.trace[7], expected(1, 7, obVwapGreen));
+    check(result.trace[8], [...expected(3, 8, obVwapRed), ...expected(1, 8, obVwapGreen)]);
+    check(result.trace[11], expected(3, 11, obVwapRed));
+    check(run({}, true).trace[11], expected(3, 11, obVwapRed));
+    const disabled = run({ DesenharVWAPOBDesdeOrigem: false });
+    check(disabled.trace[6], []);
+    check(disabled.trace[7], expected(1, 7, obVwapGreen, 6));
+    check(disabled.trace[11], expected(3, 11, obVwapRed, 8));
+    assert.ok(disabled.trace.every((drawing) => !vwapPlots(drawing).length));
+    const publication = liquidityFixture(rows.slice(0, 7), events, {
+      program: integrated, config, repeat: true });
+    const initial = obVwapSegments(publication.trace[6]);
+    publication.bars[6][7] = 100;
+    const updated = obVwapSegments(publication.model.step(6));
+    assert.deepEqual(updated.slice(0, -1), initial.slice(0, -1));
+    assert.notEqual(updated.at(-1)[2], initial.at(-1)[2]);
+    assert.deepEqual(obVwapSegments(publication.model.step(6)), updated);
+    const longRows = Array.from({ length: 53 }, (_, index) => [100 + index, 101 + index, 99 + index, 100 + index, 0, 1]);
+    const long = liquidityFixture(longRows, { 50: [{ ...fact(11, 0, 99), hi: 101, ref: 0, state: 0 }] }, {
+      program: integrated, config: { ...config, QuantidadeBlocosSwing: 1, MaxSegmentosVWAPOB: 20 }, repeat: true });
+    const longSegments = obVwapSegments(long.trace[51]);
+    assert.equal(longSegments.length, 13);
+    assert.equal(longSegments[0][1], 100);
+    assert.equal(longSegments.at(-1)[2], 125.5);
+    assert.deepEqual([longSegments[0][3], longSegments[0][12]], [long.bars[0][4], long.bars[0][5]]);
+    assert.deepEqual([longSegments.at(-1)[4], longSegments.at(-1)[13]], [long.bars[51][4], long.bars[51][5]]);
+    return 'reconstrução visual somente após publicação, valores reais desde origem, compra/venda, recarga, opção e amostragem longa';
+  },
+  V13() {
+    const rows = Array.from({ length: 33 }, (_, index) => [100 + index, 101 + index, 99 + index, 100 + index, 0, 1]);
+    const events = {};
+    for (let birth = 21; birth <= 30; birth++) {
+      const origin = 11;
+      events[birth] = [11, 12].map((lane) => ({ ...fact(lane, origin, 99 + origin), hi: 101 + origin, ref: 0, state: 0 }));
+    }
+    const result = liquidityFixture(rows, events, { program: integrated, repeat: true,
+      config: { MostrarVWAPTodosOBSwing: true, DesenharVWAPOBDesdeOrigem: true, QuantidadeBlocosSwing: 20,
+        MaxSegmentosVWAPOB: 400, MostrarBlocosSwing: false, HabilitarCapturasLiquidez: false, AlertasFVG: false } });
+    const lines = obVwapSegments(result.trace[31]);
+    assert.equal(lines.length, 400);
+    assert.equal(obVwapCurves(result.trace[31]).length, 20);
+    assert.equal(vwapPlots(result.trace[31]).length, 0);
+    for (let group = 0; group < 20; group++) {
+      const curve = lines.slice(group * 20, group * 20 + 20);
+      for (let index = 1; index < curve.length; index++) {
+        assert.equal(curve[index - 1][2], curve[index][1]);
+        assert.deepEqual([curve[index - 1][4], curve[index - 1][13]], [curve[index][3], curve[index][12]]);
+      }
+    }
+    return '20 OB swing simultâneos e 400 segmentos fixos com continuidade nas 20 curvas';
+  },
+  V14() {
+    const rows = Array.from({ length: 10 }, (_, index) => [100 + index, 102 + index, 98 + index, 100 + index, 0, index + 1]);
+    const events = { 2: [{ ...fact(11, 0, 98), hi: 102, ref: 0, state: 0 }],
+      4: [{ ...fact(12, 1, 100), hi: 104, ref: 1, state: 0 }],
+      6: [{ ...fact(11, 0, 98), hi: 102, ref: 0, state: 2, birth: 2 }],
+      8: [{ ...fact(12, 1, 100), hi: 104, ref: 1, state: 2, birth: 4 }] };
+    const config = { MostrarVWAPTodosOBSwing: true, DesenharVWAPOBDesdeOrigem: true,
+      MostrarBlocosSwing: false, HabilitarCapturasLiquidez: false, AlertasFVG: false };
+    const result = liquidityFixture(rows, events, { program: integrated, config, repeat: true });
+    assert.ok(result.trace.slice(0, 3).every((drawing) => !obVwapCurves(drawing).length));
+    expectOBVwap(result.trace[3], obVwapGreen, result.bars, 0, 3);
+    expectOBVwap(result.trace[5], obVwapGreen, result.bars, 0, 5);
+    expectOBVwap(result.trace[5], obVwapRed, result.bars, 1, 5);
+    assert.equal(obVwapCurves(result.trace[7]).length, 1);
+    expectOBVwap(result.trace[7], obVwapRed, result.bars, 1, 7);
+    assert.equal(obVwapCurves(result.trace[9]).length, 0);
+    assert.ok(result.trace.every((drawing) => vwapPlots(drawing).every(([plot]) => plot < 11)));
+    const historical = liquidityFixture(rows, events, { program: integrated, config, historical: true });
+    assert.ok(historical.trace.every((drawing) => !obVwapCurves(drawing).length && !vwapPlots(drawing).length));
+    return 'curvas ativas integrais, remoção total por invalidação, ausência de plots históricos de OB e recarga sem resíduos';
+  },
+  V15() {
+    const bars = generated(850).map((bar, index) => [...bar.slice(0, 7), index % 7 + 1]);
+    const config = { MostrarVWAPTodosOBSwing: true, MostrarBlocosSwing: true, QuantidadeBlocosSwing: 5,
+      MaxSegmentosVWAPOB: 60, HabilitarCapturasLiquidez: false, AlertasFVG: false };
+    const model = runtime(integrated, bars, config);
+    const lowBudget = runtime(integrated, bars, { ...config, MaxSegmentosVWAPOB: 5 });
+    const endpoints = (drawing) => segments(drawing).filter((line) => /^VWAP S\d+$/.test(line[6]));
+    let maximum = 0;
+    let rawListChanged = false;
+    bars.forEach((_, index) => {
+      const drawing = model.step(index);
+      const confirmed = (index + 2) % 3 * 2 + 1;
+      const count = index > 0 ? Math.min(5, model.element('quantidadesblocos', confirmed)) : 0;
+      const total = index > 0 ? model.element('quantidadesblocos', confirmed) : 0;
+      if (model.element('quantidadesblocos', index % 3 * 2 + 1) !== total) rawListChanged = true;
+      const curves = endpoints(drawing);
+      const limited = endpoints(lowBudget.step(index));
+      assert.equal(curves.length, count, `VWAPs dos OBs confirmados na barra ${index}`);
+      assert.deepEqual(limited.map((line) => [line[6], line[2]]), curves.map((line) => [line[6], line[2]]));
+      assert.deepEqual(curves.map((line) => line[6]), Array.from({ length: count }, (_, position) => `VWAP S${position + 1}`));
+      assert.ok(obVwapSegments(drawing).length <= 60);
+      for (const [position, line] of curves.entries()) {
+        const slot = confirmed * model.get('capacidadeblocos') + total - position;
+        const origin = model.element('smcorigemob', slot);
+        const direction = model.element('direcoes', slot);
+        const visual = 21 + position;
+        assert.equal(model.element('faixasvisiveis', visual), true);
+        assert.equal(model.element('rotulosvisuais', visual), `OB S${position + 1}`);
+        assert.equal(model.element('origensvisuais', visual), bars[origin][4]);
+        const high = model.element('superioresblocos', slot);
+        const low = model.element('inferioresblocos', slot);
+        assert.equal(model.element('centrosvisuais', visual), (high + low) / 2);
+        assert.equal(model.element('alturasvisuais', visual), Math.abs(high - low) / 2);
+        assert.equal(line[7], direction === 1 ? obVwapGreen : obVwapRed);
+        assert.ok(Math.abs(line[2] - obVwapValue(bars, origin, index)) < 1e-7);
+      }
+      maximum = Math.max(maximum, curves.length);
+    });
+    assert.equal(maximum, 5);
+    assert.ok(rawListChanged, 'o caso inclui mudanças na lista ainda não confirmada');
+    const last = bars.length - 1;
+    const before = endpoints(model.step(last)).map((line) => [line[6], line[7]]);
+    bars[last][1] += 200;
+    bars[last][2] -= 500;
+    assert.deepEqual(endpoints(model.step(last)).map((line) => [line[6], line[7]]), before);
+    assert.deepEqual(endpoints(model.step(last)).map((line) => [line[6], line[7]]), before);
+    return 'correspondência exata das cinco caixas confirmadas com as cinco VWAPs identificadas, em até 60 segmentos';
+  },
   V02() {
     const common = [[100, 110, 94, 100], [100, 109, 96, 100]];
     const rowsByPattern = {
@@ -1551,6 +1976,11 @@ const cases = {
       ['mostrarqualidadepoi', false],
       ['periodorvolmapa', 60],
       ['mostrartelemetria', false], ['tamanhofontetelemetria', 10], ['rotulosdetalhadossmc', true], ['recuoresumobarras', 64],
+      ['modoancoravwapbos', 0], ['mostrarvwapobswingqualidade', false], ['mindispvwapob', 1],
+      ['mincorpovwapob', 0.65], ['minrvolvwapob', 1.2],
+      ['mostrarvwaptodosobswing', false],
+      ['desenharvwapobdesdeorigem', true],
+      ['maxsegmentosvwapob', 60],
     ]);
     assert.equal(sha(acceptedManagedBBSource), '5f4d48907bbf0ffba490d63e91889e5f66ba61669957083403d83ef278d7e817');
     assert.deepEqual(Object.entries(updated.inputs).slice(0, Object.keys(acceptedManagedBB.inputs).length),

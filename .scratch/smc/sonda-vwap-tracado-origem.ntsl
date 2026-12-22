@@ -1,0 +1,67 @@
+// Sonda de renderizacao: compara tres segmentos em laco com tres chamadas fixas.
+// Aplicar no mesmo grafico de 60 minutos e conferir os rotulos L1..L3 e F1..F3.
+input
+  DistanciaTicks(20);
+
+var
+  dataBarra, horaBarra, deslocamento : Integer;
+  acumuladoPeso, acumuladoValor, pesoBase, valorBase, quantidadeBarra : Float;
+  distancia, valorAnterior, valorAtual : Float;
+  vwap : array[1..4] of Float;
+  dadosValidos : Boolean;
+
+begin
+  dataBarra := Date;
+  horaBarra := Time;
+  acumuladoPeso := 0;
+  acumuladoValor := 0;
+  if CurrentBar > 0 then
+  begin
+    acumuladoPeso := acumuladoPeso[1];
+    acumuladoValor := acumuladoValor[1];
+  end;
+  quantidadeBarra := Quantity;
+  if (quantidadeBarra > 0) and (High >= Max(Open, Close)) and (Low <= Min(Open, Close)) then
+  begin
+    acumuladoPeso := acumuladoPeso + quantidadeBarra;
+    acumuladoValor := acumuladoValor + ((High + Low + Close) / 3) * quantidadeBarra;
+  end;
+
+  if LastBarOnChart and (CurrentBar >= 5) then
+  begin
+    pesoBase := acumuladoPeso[5];
+    valorBase := acumuladoValor[5];
+    dadosValidos := True;
+    for deslocamento := 4 downto 1 do
+    begin
+      quantidadeBarra := acumuladoPeso[deslocamento] - pesoBase;
+      if quantidadeBarra > 0 then
+        vwap[deslocamento] := (acumuladoValor[deslocamento] - valorBase) / quantidadeBarra
+      else
+        dadosValidos := False;
+    end;
+
+    if dadosValidos then
+    begin
+      distancia := Max(1, DistanciaTicks) * MinPriceIncrement;
+
+      // Curva superior ciano: tres chamadas na mesma posicao do codigo.
+      for deslocamento := 4 downto 2 do
+      begin
+        valorAnterior := vwap[deslocamento] + distancia;
+        valorAtual := vwap[deslocamento - 1] + distancia;
+        LineSegment(valorAnterior, valorAtual, dataBarra[deslocamento], dataBarra[deslocamento - 1],
+          False, "L" + FloatToString(5 - deslocamento, 0), clAqua, 2, 0, 8, 1,
+          horaBarra[deslocamento], horaBarra[deslocamento - 1]);
+      end;
+
+      // Curva inferior verde: tres chamadas independentes, mesmas variacoes de preco.
+      LineSegment(vwap[4] - distancia, vwap[3] - distancia, dataBarra[4], dataBarra[3],
+        False, "F1", clGreen, 2, 0, 8, 1, horaBarra[4], horaBarra[3]);
+      LineSegment(vwap[3] - distancia, vwap[2] - distancia, dataBarra[3], dataBarra[2],
+        False, "F2", clGreen, 2, 0, 8, 1, horaBarra[3], horaBarra[2]);
+      LineSegment(vwap[2] - distancia, vwap[1] - distancia, dataBarra[2], dataBarra[1],
+        False, "F3", clGreen, 2, 0, 8, 1, horaBarra[2], horaBarra[1]);
+    end;
+  end;
+end;

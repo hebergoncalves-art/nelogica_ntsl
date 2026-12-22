@@ -1,0 +1,927 @@
+// LTA e LTB simultaneas - tres escalas de pivos confirmados.
+// Seis estados independentes; geometria de dois pontos e protecao por BOS.
+
+input
+  PeriodoPrimario(20);
+  PeriodoSecundario(10);
+  PeriodoTerciario(5);
+
+  MostrarLTAPrimaria(True);
+  Mostrar50LTAPrimaria(True);
+  ProjecoesAcimaLTAPrimaria(0);
+  ProjecoesAbaixoLTAPrimaria(0);
+  Mostrar50ProjecoesLTAPrimaria(True);
+  CorLTAPrimaria(clGreen);
+  EspessuraLTAPrimaria(3);
+
+  MostrarLTBPrimaria(True);
+  Mostrar50LTBPrimaria(True);
+  ProjecoesAcimaLTBPrimaria(0);
+  ProjecoesAbaixoLTBPrimaria(0);
+  Mostrar50ProjecoesLTBPrimaria(True);
+  CorLTBPrimaria(clRed);
+  EspessuraLTBPrimaria(3);
+
+  MostrarLTASecundaria(True);
+  Mostrar50LTASecundaria(True);
+  ProjecoesAcimaLTASecundaria(0);
+  ProjecoesAbaixoLTASecundaria(0);
+  Mostrar50ProjecoesLTASecundaria(True);
+  CorLTASecundaria(clBlue);
+  EspessuraLTASecundaria(2);
+
+  MostrarLTBSecundaria(True);
+  Mostrar50LTBSecundaria(True);
+  ProjecoesAcimaLTBSecundaria(0);
+  ProjecoesAbaixoLTBSecundaria(0);
+  Mostrar50ProjecoesLTBSecundaria(True);
+  CorLTBSecundaria(33023);
+  EspessuraLTBSecundaria(2);
+
+  MostrarLTATerciaria(True);
+  Mostrar50LTATerciaria(True);
+  ProjecoesAcimaLTATerciaria(0);
+  ProjecoesAbaixoLTATerciaria(0);
+  Mostrar50ProjecoesLTATerciaria(True);
+  CorLTATerciaria(clAqua);
+  EspessuraLTATerciaria(1);
+
+  MostrarLTBTerciaria(True);
+  Mostrar50LTBTerciaria(True);
+  ProjecoesAcimaLTBTerciaria(0);
+  ProjecoesAbaixoLTBTerciaria(0);
+  Mostrar50ProjecoesLTBTerciaria(True);
+  CorLTBTerciaria(clFuchsia);
+  EspessuraLTBTerciaria(1);
+
+var
+  // Tres snapshots permitem recompor a barra corrente em cada avaliacao intrabar.
+  carimbo : array[0..2] of Integer;
+  canalValido, bosPendente : array[1..18] of Boolean;
+  larguraCanal, referenciaBOS : array[1..18] of Float;
+  barraRuptura : array[1..18] of Integer;
+
+  // Quatro pontos por familia e snapshot: ultimo pivo, A, B, protegido.
+  pontoBarra, pontoData, pontoHora : array[1..72] of Integer;
+  pontoPreco : array[1..72] of Float;
+
+  quadro, anteriorQuadro, baseCanal, baseAnteriorCanal : Integer;
+  basePonto, baseAnteriorPonto, indice, destino, fonte : Integer;
+  recuperaAnterior, fechamentoValido : Boolean;
+  dataBarra, horaBarra : Integer;
+  maximaFechada, minimaFechada, fechamentoAnterior, amostraInvalida : Float;
+
+  nPrimario, nSecundario, nTerciario : Integer;
+  lagPrimario, lagSecundario, lagTerciario : Integer;
+  maxJanelaPrimaria, minJanelaPrimaria : Float;
+  maxJanelaSecundaria, minJanelaSecundaria : Float;
+  maxJanelaTerciaria, minJanelaTerciaria : Float;
+  candidatoBarra, candidatoData, candidatoHora : array[1..3] of Integer;
+  maximaCandidata, minimaCandidata, invalidasJanela : array[1..3] of Float;
+  maiorFechamentoJanela, menorFechamentoJanela : array[1..3] of Float;
+  janelaConfirma, confirmaTopo, confirmaFundo : array[1..3] of Boolean;
+
+  escala, lado, familia, posCanal, fator : Integer;
+  pontoRecente, pontoA, pontoB, pontoProtegido, origemA : Integer;
+  novoPreco, inclinacaoNova, larguraNova, bosNovo, distancia, precoReta : Float;
+  novoPivo, atualizar, historicoValido, houveBOS : Boolean;
+  barraHist, lagHist : Integer;
+
+  // Dados graficos para chamadas LineSegment fixas, fora do laco.
+  visualValido : array[1..6] of Boolean;
+  visualDataInicio, visualDataFim, visualHoraInicio, visualHoraFim : array[1..6] of Integer;
+  visualInferiorInicio, visualInferiorFim, visualLargura, visualMeio : array[1..6] of Float;
+  tickVisual, larg, meioVisual, inferiorInicio, inferiorFim, superiorInicio, superiorFim : Float;
+  dataInicio, dataFim, horaInicio, horaFim, corCanal, espessuraCanal, qtdAcima, qtdAbaixo : Integer;
+  exibirMeioProjecoes : Boolean;
+
+begin
+  // Capturar series no contexto da barra antes de consultas historicas.
+  dataBarra := Date;
+  horaBarra := Time;
+  maximaFechada := High[1];
+  minimaFechada := Low[1];
+  fechamentoAnterior := Close[1];
+  fechamentoValido := (CurrentBar > 0) and (dataBarra[1] > 0)
+    and (maximaFechada >= minimaFechada)
+    and (fechamentoAnterior >= minimaFechada) and (fechamentoAnterior <= maximaFechada);
+  amostraInvalida := 1;
+  if fechamentoValido then
+    amostraInvalida := 0;
+
+  // A janela direita termina no ultimo candle fechado.
+  // A mesma serie de janela deslocada N+1 barras cobre o lado esquerdo.
+  nPrimario := Round(Max(1, PeriodoPrimario));
+  nSecundario := Round(Max(1, PeriodoSecundario));
+  nTerciario := Round(Max(1, PeriodoTerciario));
+  lagPrimario := nPrimario + 1;
+  lagSecundario := nSecundario + 1;
+  lagTerciario := nTerciario + 1;
+
+  maxJanelaPrimaria := Highest(maximaFechada, nPrimario);
+  minJanelaPrimaria := Lowest(minimaFechada, nPrimario);
+  candidatoBarra[1] := CurrentBar - lagPrimario;
+  candidatoData[1] := dataBarra[lagPrimario];
+  candidatoHora[1] := horaBarra[lagPrimario];
+  maximaCandidata[1] := maximaFechada[nPrimario];
+  minimaCandidata[1] := minimaFechada[nPrimario];
+  confirmaTopo[1] := (maximaCandidata[1] > maxJanelaPrimaria)
+    and (maximaCandidata[1] > maxJanelaPrimaria[lagPrimario]);
+  confirmaFundo[1] := (minimaCandidata[1] < minJanelaPrimaria)
+    and (minimaCandidata[1] < minJanelaPrimaria[lagPrimario]);
+  maiorFechamentoJanela[1] := Highest(fechamentoAnterior, nPrimario);
+  menorFechamentoJanela[1] := Lowest(fechamentoAnterior, nPrimario);
+  invalidasJanela[1] := Summation(amostraInvalida, 2 * nPrimario + 1);
+  janelaConfirma[1] := (candidatoBarra[1] >= nPrimario) and (candidatoData[1] > 0)
+    and (invalidasJanela[1] = 0);
+
+  maxJanelaSecundaria := Highest(maximaFechada, nSecundario);
+  minJanelaSecundaria := Lowest(minimaFechada, nSecundario);
+  candidatoBarra[2] := CurrentBar - lagSecundario;
+  candidatoData[2] := dataBarra[lagSecundario];
+  candidatoHora[2] := horaBarra[lagSecundario];
+  maximaCandidata[2] := maximaFechada[nSecundario];
+  minimaCandidata[2] := minimaFechada[nSecundario];
+  confirmaTopo[2] := (maximaCandidata[2] > maxJanelaSecundaria)
+    and (maximaCandidata[2] > maxJanelaSecundaria[lagSecundario]);
+  confirmaFundo[2] := (minimaCandidata[2] < minJanelaSecundaria)
+    and (minimaCandidata[2] < minJanelaSecundaria[lagSecundario]);
+  maiorFechamentoJanela[2] := Highest(fechamentoAnterior, nSecundario);
+  menorFechamentoJanela[2] := Lowest(fechamentoAnterior, nSecundario);
+  invalidasJanela[2] := Summation(amostraInvalida, 2 * nSecundario + 1);
+  janelaConfirma[2] := (candidatoBarra[2] >= nSecundario) and (candidatoData[2] > 0)
+    and (invalidasJanela[2] = 0);
+
+  maxJanelaTerciaria := Highest(maximaFechada, nTerciario);
+  minJanelaTerciaria := Lowest(minimaFechada, nTerciario);
+  candidatoBarra[3] := CurrentBar - lagTerciario;
+  candidatoData[3] := dataBarra[lagTerciario];
+  candidatoHora[3] := horaBarra[lagTerciario];
+  maximaCandidata[3] := maximaFechada[nTerciario];
+  minimaCandidata[3] := minimaFechada[nTerciario];
+  confirmaTopo[3] := (maximaCandidata[3] > maxJanelaTerciaria)
+    and (maximaCandidata[3] > maxJanelaTerciaria[lagTerciario]);
+  confirmaFundo[3] := (minimaCandidata[3] < minJanelaTerciaria)
+    and (minimaCandidata[3] < minJanelaTerciaria[lagTerciario]);
+  maiorFechamentoJanela[3] := Highest(fechamentoAnterior, nTerciario);
+  menorFechamentoJanela[3] := Lowest(fechamentoAnterior, nTerciario);
+  invalidasJanela[3] := Summation(amostraInvalida, 2 * nTerciario + 1);
+  janelaConfirma[3] := (candidatoBarra[3] >= nTerciario) and (candidatoData[3] > 0)
+    and (invalidasJanela[3] = 0);
+
+  if CurrentBar = 0 then
+  begin
+    for indice := 0 to 2 do
+      carimbo[indice] := 0;
+  end;
+  quadro := Mod(CurrentBar, 3);
+  anteriorQuadro := Mod(CurrentBar + 2, 3);
+  baseCanal := quadro * 6;
+  baseAnteriorCanal := anteriorQuadro * 6;
+  basePonto := quadro * 24;
+  baseAnteriorPonto := anteriorQuadro * 24;
+  recuperaAnterior := (CurrentBar > 0) and (carimbo[anteriorQuadro] = CurrentBar);
+
+  // Restaurar o estado do candle anterior ou inicializar historico.
+  for indice := 1 to 6 do
+  begin
+    destino := baseCanal + indice;
+    fonte := baseAnteriorCanal + indice;
+    canalValido[destino] := False;
+    bosPendente[destino] := False;
+    larguraCanal[destino] := 0;
+    referenciaBOS[destino] := 0;
+    barraRuptura[destino] := -1;
+    if recuperaAnterior then
+    begin
+      canalValido[destino] := canalValido[fonte];
+      bosPendente[destino] := bosPendente[fonte];
+      larguraCanal[destino] := larguraCanal[fonte];
+      referenciaBOS[destino] := referenciaBOS[fonte];
+      barraRuptura[destino] := barraRuptura[fonte];
+    end;
+  end;
+  for indice := 1 to 24 do
+  begin
+    destino := basePonto + indice;
+    fonte := baseAnteriorPonto + indice;
+    pontoBarra[destino] := -1;
+    pontoPreco[destino] := 0;
+    pontoData[destino] := 0;
+    pontoHora[destino] := 0;
+    if recuperaAnterior then
+    begin
+      pontoBarra[destino] := pontoBarra[fonte];
+      pontoPreco[destino] := pontoPreco[fonte];
+      pontoData[destino] := pontoData[fonte];
+      pontoHora[destino] := pontoHora[fonte];
+    end;
+  end;
+
+  for escala := 1 to 3 do
+  begin
+    for lado := 1 to 2 do
+    begin
+      familia := (escala - 1) * 2 + lado;
+      posCanal := baseCanal + familia;
+      fator := 3 - 2 * lado; // +1 alta, -1 baixa
+      pontoRecente := basePonto + (familia - 1) * 4 + 1;
+      pontoA := pontoRecente + 1;
+      pontoB := pontoRecente + 2;
+      pontoProtegido := pontoRecente + 3;
+
+      // Primeiro, proteger ou invalidar somente esta familia pelo fechamento.
+      if fechamentoValido and canalValido[posCanal] then
+      begin
+        if fator * (fechamentoAnterior - pontoPreco[pontoProtegido]) < 0 then
+        begin
+          canalValido[posCanal] := False;
+          bosPendente[posCanal] := False;
+          barraRuptura[posCanal] := CurrentBar - 1;
+          pontoBarra[pontoRecente] := -1;
+        end
+        else if bosPendente[posCanal] then
+        begin
+          if fator * (fechamentoAnterior - pontoPreco[pontoB]) < 0 then
+            bosPendente[posCanal] := False
+          else if fator * (fechamentoAnterior - referenciaBOS[posCanal]) > 0 then
+          begin
+            pontoBarra[pontoProtegido] := pontoBarra[pontoB];
+            pontoPreco[pontoProtegido] := pontoPreco[pontoB];
+            pontoData[pontoProtegido] := pontoData[pontoB];
+            pontoHora[pontoProtegido] := pontoHora[pontoB];
+            bosPendente[posCanal] := False;
+          end;
+        end;
+      end;
+
+      // Um candle pode confirmar os dois tipos de pivo; cada lado o trata separadamente.
+      novoPivo := False;
+      if janelaConfirma[escala] and (candidatoBarra[escala] > barraRuptura[posCanal]) then
+      begin
+        if lado = 1 then
+        begin
+          novoPivo := confirmaFundo[escala];
+          novoPreco := minimaCandidata[escala];
+        end
+        else
+        begin
+          novoPivo := confirmaTopo[escala];
+          novoPreco := maximaCandidata[escala];
+        end;
+      end;
+
+      if novoPivo then
+      begin
+        atualizar := False;
+        origemA := pontoRecente;
+        if canalValido[posCanal] then
+        begin
+          if fator * (novoPreco - pontoPreco[pontoB]) > 0 then
+          begin
+            origemA := pontoB;
+            atualizar := True;
+          end
+          else if (fator * (novoPreco - pontoPreco[pontoB]) < 0)
+            and (fator * (novoPreco - pontoPreco[pontoProtegido]) > 0) then
+          begin
+            // Correcao interna: recalcular desde o extremo ainda protegido.
+            origemA := pontoProtegido;
+            atualizar := True;
+          end;
+        end
+        else if (pontoBarra[pontoRecente] >= 0)
+          and (fator * (novoPreco - pontoPreco[pontoRecente]) > 0) then
+          atualizar := True;
+
+        if atualizar and (pontoBarra[origemA] >= 0)
+          and (candidatoBarra[escala] > pontoBarra[origemA])
+          and ((candidatoData[escala] <> pontoData[origemA]) or (candidatoHora[escala] <> pontoHora[origemA])) then
+        begin
+          inclinacaoNova := (novoPreco - pontoPreco[origemA]) / (candidatoBarra[escala] - pontoBarra[origemA]);
+          larguraNova := 0;
+          historicoValido := True;
+          lagHist := CurrentBar - pontoBarra[origemA] - 1;
+          if lado = 1 then
+            bosNovo := maximaFechada[lagHist]
+          else
+            bosNovo := minimaFechada[lagHist];
+
+          // Examinar somente quando um novo par de ancoras e candidato.
+          // A largura usa o afastamento da reta, nao apenas o maior/menor preco.
+          for barraHist := pontoBarra[origemA] to candidatoBarra[escala] do
+          begin
+            lagHist := CurrentBar - barraHist - 1;
+            if amostraInvalida[lagHist] <> 0 then
+              historicoValido := False;
+            precoReta := pontoPreco[origemA] + inclinacaoNova * (barraHist - pontoBarra[origemA]);
+            if lado = 1 then
+            begin
+              distancia := maximaFechada[lagHist] - precoReta;
+              if barraHist < candidatoBarra[escala] then
+                bosNovo := Max(bosNovo, maximaFechada[lagHist]);
+            end
+            else
+            begin
+              distancia := precoReta - minimaFechada[lagHist];
+              if barraHist < candidatoBarra[escala] then
+                bosNovo := Min(bosNovo, minimaFechada[lagHist]);
+            end;
+            larguraNova := Max(larguraNova, distancia);
+            // Impedir formacao com primeira ancora ja rompida por fechamento.
+            if not canalValido[posCanal] then
+              if fator * (fechamentoAnterior[lagHist] - pontoPreco[origemA]) < 0 then
+                historicoValido := False;
+          end;
+
+          if historicoValido and (larguraNova > 0) and (fator * inclinacaoNova > 0) then
+          begin
+            // A ancora inicial sustenta a primeira formacao; reajustes preservam
+            // a protecao anterior ate o novo BOS.
+            if not canalValido[posCanal] then
+            begin
+              pontoBarra[pontoProtegido] := pontoBarra[origemA];
+              pontoPreco[pontoProtegido] := pontoPreco[origemA];
+              pontoData[pontoProtegido] := pontoData[origemA];
+              pontoHora[pontoProtegido] := pontoHora[origemA];
+            end;
+            pontoBarra[pontoA] := pontoBarra[origemA];
+            pontoPreco[pontoA] := pontoPreco[origemA];
+            pontoData[pontoA] := pontoData[origemA];
+            pontoHora[pontoA] := pontoHora[origemA];
+            pontoBarra[pontoB] := candidatoBarra[escala];
+            pontoPreco[pontoB] := novoPreco;
+            pontoData[pontoB] := candidatoData[escala];
+            pontoHora[pontoB] := candidatoHora[escala];
+            larguraCanal[posCanal] := larguraNova;
+            referenciaBOS[posCanal] := bosNovo;
+            canalValido[posCanal] := True;
+            bosPendente[posCanal] := True;
+
+            // Na janela direita do novo pivo ja pode ter acontecido um BOS.
+            if lado = 1 then
+              houveBOS := maiorFechamentoJanela[escala] > bosNovo
+            else
+              houveBOS := menorFechamentoJanela[escala] < bosNovo;
+            if houveBOS then
+            begin
+              pontoBarra[pontoProtegido] := pontoBarra[pontoB];
+              pontoPreco[pontoProtegido] := pontoPreco[pontoB];
+              pontoData[pontoProtegido] := pontoData[pontoB];
+              pontoHora[pontoProtegido] := pontoHora[pontoB];
+              bosPendente[posCanal] := False;
+            end;
+          end;
+        end;
+
+        pontoBarra[pontoRecente] := candidatoBarra[escala];
+        pontoPreco[pontoRecente] := novoPreco;
+        pontoData[pontoRecente] := candidatoData[escala];
+        pontoHora[pontoRecente] := candidatoHora[escala];
+      end;
+    end;
+  end;
+
+  carimbo[quadro] := CurrentBar + 1;
+
+  if LastBarOnChart then
+  begin
+    tickVisual := MinPriceIncrement;
+    for familia := 1 to 6 do
+    begin
+      posCanal := baseCanal + familia;
+      pontoA := basePonto + (familia - 1) * 4 + 2;
+      pontoB := pontoA + 1;
+      visualValido[familia] := canalValido[posCanal];
+      if visualValido[familia] then
+      begin
+        larg := larguraCanal[posCanal];
+        inferiorInicio := pontoPreco[pontoA];
+        inferiorFim := pontoPreco[pontoB];
+        // Os dois endpoints da linha estrutural sao os precos negociados.
+        // Uma largura e um deslocamento central compartilhados evitam
+        // arredondamentos independentes das paralelas pelo Profit.
+        if tickVisual > 0 then
+          larg := Max(tickVisual, Round(larg / tickVisual) * tickVisual);
+        if Mod(familia, 2) = 0 then
+        begin
+          inferiorInicio := inferiorInicio - larg;
+          inferiorFim := inferiorFim - larg;
+        end;
+        meioVisual := larg / 2;
+        if tickVisual > 0 then
+          meioVisual := Round(meioVisual / tickVisual) * tickVisual;
+        visualDataInicio[familia] := pontoData[pontoA];
+        visualDataFim[familia] := pontoData[pontoB];
+        visualHoraInicio[familia] := pontoHora[pontoA];
+        visualHoraFim[familia] := pontoHora[pontoB];
+        visualInferiorInicio[familia] := inferiorInicio;
+        visualInferiorFim[familia] := inferiorFim;
+        visualLargura[familia] := larg;
+        visualMeio[familia] := meioVisual;
+      end;
+    end;
+
+    // Chamadas fixas em posicoes independentes para a renderizacao do Profit.
+    // Bordas partilhadas pelas replicas nao sao redesenhadas.
+    if MostrarLTAPrimaria and visualValido[1] then
+    begin
+      corCanal := CorLTAPrimaria;
+      espessuraCanal := Round(Max(1, Min(5, EspessuraLTAPrimaria)));
+      dataInicio := visualDataInicio[1];
+      dataFim := visualDataFim[1];
+      horaInicio := visualHoraInicio[1];
+      horaFim := visualHoraFim[1];
+      inferiorInicio := visualInferiorInicio[1];
+      inferiorFim := visualInferiorFim[1];
+      larg := visualLargura[1];
+      meioVisual := visualMeio[1];
+      superiorInicio := inferiorInicio + larg;
+      superiorFim := inferiorFim + larg;
+      qtdAcima := Round(Max(0, Min(5, ProjecoesAcimaLTAPrimaria)));
+      qtdAbaixo := Round(Max(0, Min(5, ProjecoesAbaixoLTAPrimaria)));
+      exibirMeioProjecoes := Mostrar50ProjecoesLTAPrimaria;
+      LineSegment(inferiorInicio, inferiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      LineSegment(superiorInicio, superiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      if Mostrar50LTAPrimaria then
+        LineSegment(inferiorInicio + meioVisual, inferiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      if qtdAcima >= 1 then
+      begin
+        LineSegment(superiorInicio + 1 * larg, superiorFim + 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + meioVisual, superiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 2 then
+      begin
+        LineSegment(superiorInicio + 2 * larg, superiorFim + 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 1 * larg + meioVisual, superiorFim + 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 3 then
+      begin
+        LineSegment(superiorInicio + 3 * larg, superiorFim + 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 2 * larg + meioVisual, superiorFim + 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 4 then
+      begin
+        LineSegment(superiorInicio + 4 * larg, superiorFim + 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 3 * larg + meioVisual, superiorFim + 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 5 then
+      begin
+        LineSegment(superiorInicio + 5 * larg, superiorFim + 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 4 * larg + meioVisual, superiorFim + 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 1 then
+      begin
+        LineSegment(inferiorInicio - 1 * larg, inferiorFim - 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 1 * larg + meioVisual, inferiorFim - 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 2 then
+      begin
+        LineSegment(inferiorInicio - 2 * larg, inferiorFim - 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 2 * larg + meioVisual, inferiorFim - 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 3 then
+      begin
+        LineSegment(inferiorInicio - 3 * larg, inferiorFim - 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 3 * larg + meioVisual, inferiorFim - 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 4 then
+      begin
+        LineSegment(inferiorInicio - 4 * larg, inferiorFim - 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 4 * larg + meioVisual, inferiorFim - 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 5 then
+      begin
+        LineSegment(inferiorInicio - 5 * larg, inferiorFim - 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 5 * larg + meioVisual, inferiorFim - 5 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+    end;
+
+    if MostrarLTBPrimaria and visualValido[2] then
+    begin
+      corCanal := CorLTBPrimaria;
+      espessuraCanal := Round(Max(1, Min(5, EspessuraLTBPrimaria)));
+      dataInicio := visualDataInicio[2];
+      dataFim := visualDataFim[2];
+      horaInicio := visualHoraInicio[2];
+      horaFim := visualHoraFim[2];
+      inferiorInicio := visualInferiorInicio[2];
+      inferiorFim := visualInferiorFim[2];
+      larg := visualLargura[2];
+      meioVisual := visualMeio[2];
+      superiorInicio := inferiorInicio + larg;
+      superiorFim := inferiorFim + larg;
+      qtdAcima := Round(Max(0, Min(5, ProjecoesAcimaLTBPrimaria)));
+      qtdAbaixo := Round(Max(0, Min(5, ProjecoesAbaixoLTBPrimaria)));
+      exibirMeioProjecoes := Mostrar50ProjecoesLTBPrimaria;
+      LineSegment(inferiorInicio, inferiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      LineSegment(superiorInicio, superiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      if Mostrar50LTBPrimaria then
+        LineSegment(inferiorInicio + meioVisual, inferiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      if qtdAcima >= 1 then
+      begin
+        LineSegment(superiorInicio + 1 * larg, superiorFim + 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + meioVisual, superiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 2 then
+      begin
+        LineSegment(superiorInicio + 2 * larg, superiorFim + 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 1 * larg + meioVisual, superiorFim + 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 3 then
+      begin
+        LineSegment(superiorInicio + 3 * larg, superiorFim + 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 2 * larg + meioVisual, superiorFim + 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 4 then
+      begin
+        LineSegment(superiorInicio + 4 * larg, superiorFim + 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 3 * larg + meioVisual, superiorFim + 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 5 then
+      begin
+        LineSegment(superiorInicio + 5 * larg, superiorFim + 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 4 * larg + meioVisual, superiorFim + 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 1 then
+      begin
+        LineSegment(inferiorInicio - 1 * larg, inferiorFim - 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 1 * larg + meioVisual, inferiorFim - 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 2 then
+      begin
+        LineSegment(inferiorInicio - 2 * larg, inferiorFim - 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 2 * larg + meioVisual, inferiorFim - 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 3 then
+      begin
+        LineSegment(inferiorInicio - 3 * larg, inferiorFim - 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 3 * larg + meioVisual, inferiorFim - 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 4 then
+      begin
+        LineSegment(inferiorInicio - 4 * larg, inferiorFim - 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 4 * larg + meioVisual, inferiorFim - 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 5 then
+      begin
+        LineSegment(inferiorInicio - 5 * larg, inferiorFim - 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 5 * larg + meioVisual, inferiorFim - 5 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+    end;
+
+    if MostrarLTASecundaria and visualValido[3] then
+    begin
+      corCanal := CorLTASecundaria;
+      espessuraCanal := Round(Max(1, Min(5, EspessuraLTASecundaria)));
+      dataInicio := visualDataInicio[3];
+      dataFim := visualDataFim[3];
+      horaInicio := visualHoraInicio[3];
+      horaFim := visualHoraFim[3];
+      inferiorInicio := visualInferiorInicio[3];
+      inferiorFim := visualInferiorFim[3];
+      larg := visualLargura[3];
+      meioVisual := visualMeio[3];
+      superiorInicio := inferiorInicio + larg;
+      superiorFim := inferiorFim + larg;
+      qtdAcima := Round(Max(0, Min(5, ProjecoesAcimaLTASecundaria)));
+      qtdAbaixo := Round(Max(0, Min(5, ProjecoesAbaixoLTASecundaria)));
+      exibirMeioProjecoes := Mostrar50ProjecoesLTASecundaria;
+      LineSegment(inferiorInicio, inferiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      LineSegment(superiorInicio, superiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      if Mostrar50LTASecundaria then
+        LineSegment(inferiorInicio + meioVisual, inferiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      if qtdAcima >= 1 then
+      begin
+        LineSegment(superiorInicio + 1 * larg, superiorFim + 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + meioVisual, superiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 2 then
+      begin
+        LineSegment(superiorInicio + 2 * larg, superiorFim + 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 1 * larg + meioVisual, superiorFim + 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 3 then
+      begin
+        LineSegment(superiorInicio + 3 * larg, superiorFim + 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 2 * larg + meioVisual, superiorFim + 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 4 then
+      begin
+        LineSegment(superiorInicio + 4 * larg, superiorFim + 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 3 * larg + meioVisual, superiorFim + 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 5 then
+      begin
+        LineSegment(superiorInicio + 5 * larg, superiorFim + 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 4 * larg + meioVisual, superiorFim + 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 1 then
+      begin
+        LineSegment(inferiorInicio - 1 * larg, inferiorFim - 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 1 * larg + meioVisual, inferiorFim - 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 2 then
+      begin
+        LineSegment(inferiorInicio - 2 * larg, inferiorFim - 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 2 * larg + meioVisual, inferiorFim - 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 3 then
+      begin
+        LineSegment(inferiorInicio - 3 * larg, inferiorFim - 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 3 * larg + meioVisual, inferiorFim - 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 4 then
+      begin
+        LineSegment(inferiorInicio - 4 * larg, inferiorFim - 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 4 * larg + meioVisual, inferiorFim - 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 5 then
+      begin
+        LineSegment(inferiorInicio - 5 * larg, inferiorFim - 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 5 * larg + meioVisual, inferiorFim - 5 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+    end;
+
+    if MostrarLTBSecundaria and visualValido[4] then
+    begin
+      corCanal := CorLTBSecundaria;
+      espessuraCanal := Round(Max(1, Min(5, EspessuraLTBSecundaria)));
+      dataInicio := visualDataInicio[4];
+      dataFim := visualDataFim[4];
+      horaInicio := visualHoraInicio[4];
+      horaFim := visualHoraFim[4];
+      inferiorInicio := visualInferiorInicio[4];
+      inferiorFim := visualInferiorFim[4];
+      larg := visualLargura[4];
+      meioVisual := visualMeio[4];
+      superiorInicio := inferiorInicio + larg;
+      superiorFim := inferiorFim + larg;
+      qtdAcima := Round(Max(0, Min(5, ProjecoesAcimaLTBSecundaria)));
+      qtdAbaixo := Round(Max(0, Min(5, ProjecoesAbaixoLTBSecundaria)));
+      exibirMeioProjecoes := Mostrar50ProjecoesLTBSecundaria;
+      LineSegment(inferiorInicio, inferiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      LineSegment(superiorInicio, superiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      if Mostrar50LTBSecundaria then
+        LineSegment(inferiorInicio + meioVisual, inferiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      if qtdAcima >= 1 then
+      begin
+        LineSegment(superiorInicio + 1 * larg, superiorFim + 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + meioVisual, superiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 2 then
+      begin
+        LineSegment(superiorInicio + 2 * larg, superiorFim + 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 1 * larg + meioVisual, superiorFim + 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 3 then
+      begin
+        LineSegment(superiorInicio + 3 * larg, superiorFim + 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 2 * larg + meioVisual, superiorFim + 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 4 then
+      begin
+        LineSegment(superiorInicio + 4 * larg, superiorFim + 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 3 * larg + meioVisual, superiorFim + 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 5 then
+      begin
+        LineSegment(superiorInicio + 5 * larg, superiorFim + 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 4 * larg + meioVisual, superiorFim + 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 1 then
+      begin
+        LineSegment(inferiorInicio - 1 * larg, inferiorFim - 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 1 * larg + meioVisual, inferiorFim - 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 2 then
+      begin
+        LineSegment(inferiorInicio - 2 * larg, inferiorFim - 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 2 * larg + meioVisual, inferiorFim - 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 3 then
+      begin
+        LineSegment(inferiorInicio - 3 * larg, inferiorFim - 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 3 * larg + meioVisual, inferiorFim - 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 4 then
+      begin
+        LineSegment(inferiorInicio - 4 * larg, inferiorFim - 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 4 * larg + meioVisual, inferiorFim - 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 5 then
+      begin
+        LineSegment(inferiorInicio - 5 * larg, inferiorFim - 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 5 * larg + meioVisual, inferiorFim - 5 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+    end;
+
+    if MostrarLTATerciaria and visualValido[5] then
+    begin
+      corCanal := CorLTATerciaria;
+      espessuraCanal := Round(Max(1, Min(5, EspessuraLTATerciaria)));
+      dataInicio := visualDataInicio[5];
+      dataFim := visualDataFim[5];
+      horaInicio := visualHoraInicio[5];
+      horaFim := visualHoraFim[5];
+      inferiorInicio := visualInferiorInicio[5];
+      inferiorFim := visualInferiorFim[5];
+      larg := visualLargura[5];
+      meioVisual := visualMeio[5];
+      superiorInicio := inferiorInicio + larg;
+      superiorFim := inferiorFim + larg;
+      qtdAcima := Round(Max(0, Min(5, ProjecoesAcimaLTATerciaria)));
+      qtdAbaixo := Round(Max(0, Min(5, ProjecoesAbaixoLTATerciaria)));
+      exibirMeioProjecoes := Mostrar50ProjecoesLTATerciaria;
+      LineSegment(inferiorInicio, inferiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      LineSegment(superiorInicio, superiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      if Mostrar50LTATerciaria then
+        LineSegment(inferiorInicio + meioVisual, inferiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      if qtdAcima >= 1 then
+      begin
+        LineSegment(superiorInicio + 1 * larg, superiorFim + 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + meioVisual, superiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 2 then
+      begin
+        LineSegment(superiorInicio + 2 * larg, superiorFim + 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 1 * larg + meioVisual, superiorFim + 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 3 then
+      begin
+        LineSegment(superiorInicio + 3 * larg, superiorFim + 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 2 * larg + meioVisual, superiorFim + 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 4 then
+      begin
+        LineSegment(superiorInicio + 4 * larg, superiorFim + 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 3 * larg + meioVisual, superiorFim + 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 5 then
+      begin
+        LineSegment(superiorInicio + 5 * larg, superiorFim + 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 4 * larg + meioVisual, superiorFim + 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 1 then
+      begin
+        LineSegment(inferiorInicio - 1 * larg, inferiorFim - 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 1 * larg + meioVisual, inferiorFim - 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 2 then
+      begin
+        LineSegment(inferiorInicio - 2 * larg, inferiorFim - 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 2 * larg + meioVisual, inferiorFim - 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 3 then
+      begin
+        LineSegment(inferiorInicio - 3 * larg, inferiorFim - 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 3 * larg + meioVisual, inferiorFim - 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 4 then
+      begin
+        LineSegment(inferiorInicio - 4 * larg, inferiorFim - 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 4 * larg + meioVisual, inferiorFim - 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 5 then
+      begin
+        LineSegment(inferiorInicio - 5 * larg, inferiorFim - 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 5 * larg + meioVisual, inferiorFim - 5 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+    end;
+
+    if MostrarLTBTerciaria and visualValido[6] then
+    begin
+      corCanal := CorLTBTerciaria;
+      espessuraCanal := Round(Max(1, Min(5, EspessuraLTBTerciaria)));
+      dataInicio := visualDataInicio[6];
+      dataFim := visualDataFim[6];
+      horaInicio := visualHoraInicio[6];
+      horaFim := visualHoraFim[6];
+      inferiorInicio := visualInferiorInicio[6];
+      inferiorFim := visualInferiorFim[6];
+      larg := visualLargura[6];
+      meioVisual := visualMeio[6];
+      superiorInicio := inferiorInicio + larg;
+      superiorFim := inferiorFim + larg;
+      qtdAcima := Round(Max(0, Min(5, ProjecoesAcimaLTBTerciaria)));
+      qtdAbaixo := Round(Max(0, Min(5, ProjecoesAbaixoLTBTerciaria)));
+      exibirMeioProjecoes := Mostrar50ProjecoesLTBTerciaria;
+      LineSegment(inferiorInicio, inferiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      LineSegment(superiorInicio, superiorFim, dataInicio, dataFim, True, "", corCanal, espessuraCanal, 0, 8, 0, horaInicio, horaFim);
+      if Mostrar50LTBTerciaria then
+        LineSegment(inferiorInicio + meioVisual, inferiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      if qtdAcima >= 1 then
+      begin
+        LineSegment(superiorInicio + 1 * larg, superiorFim + 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + meioVisual, superiorFim + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 2 then
+      begin
+        LineSegment(superiorInicio + 2 * larg, superiorFim + 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 1 * larg + meioVisual, superiorFim + 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 3 then
+      begin
+        LineSegment(superiorInicio + 3 * larg, superiorFim + 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 2 * larg + meioVisual, superiorFim + 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 4 then
+      begin
+        LineSegment(superiorInicio + 4 * larg, superiorFim + 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 3 * larg + meioVisual, superiorFim + 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAcima >= 5 then
+      begin
+        LineSegment(superiorInicio + 5 * larg, superiorFim + 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(superiorInicio + 4 * larg + meioVisual, superiorFim + 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 1 then
+      begin
+        LineSegment(inferiorInicio - 1 * larg, inferiorFim - 1 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 1 * larg + meioVisual, inferiorFim - 1 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 2 then
+      begin
+        LineSegment(inferiorInicio - 2 * larg, inferiorFim - 2 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 2 * larg + meioVisual, inferiorFim - 2 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 3 then
+      begin
+        LineSegment(inferiorInicio - 3 * larg, inferiorFim - 3 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 3 * larg + meioVisual, inferiorFim - 3 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 4 then
+      begin
+        LineSegment(inferiorInicio - 4 * larg, inferiorFim - 4 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 4 * larg + meioVisual, inferiorFim - 4 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+      if qtdAbaixo >= 5 then
+      begin
+        LineSegment(inferiorInicio - 5 * larg, inferiorFim - 5 * larg, dataInicio, dataFim, True, "", corCanal, 1, 2, 8, 0, horaInicio, horaFim);
+        if exibirMeioProjecoes then
+          LineSegment(inferiorInicio - 5 * larg + meioVisual, inferiorFim - 5 * larg + meioVisual, dataInicio, dataFim, True, "", corCanal, 1, 1, 8, 0, horaInicio, horaFim);
+      end;
+    end;
+
+  end;
+end;
+

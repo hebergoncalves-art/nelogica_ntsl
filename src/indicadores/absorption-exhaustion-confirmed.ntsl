@@ -1,0 +1,1573 @@
+const
+  PeriodoATR = 14;
+  PregoesReferencia = 10;
+  MinAmostras = 20;
+  MinPregoes = 5;
+  MinutosFaixa = 30;
+  LimiteBusca = 15840;
+  CapacidadeLado = 300;
+  SlotAbsCompra = 1;
+  SlotAbsVenda = 2;
+  SlotExhCompra = 3;
+  SlotExhVenda = 4;
+  SlotBopAbsCompra = 5;
+  SlotBopAbsVenda = 6;
+  SlotBopExhCompra = 7;
+  SlotBopExhVenda = 8;
+  SlotWwAbsCompra = 9;
+  SlotWwAbsVenda = 10;
+  SlotWwExhCompra = 11;
+  SlotWwExhVenda = 12;
+  TotalSlots = 12;
+  CapacidadeOndasWW = 100;
+  EventoNenhum = 0;
+  EventoCandidato = 1;
+  EventoConfirmado = 2;
+  EventoContinuacao = 3;
+  EventoExpirado = 4;
+
+input
+  MinDeltaPct(20.0);
+  IntensidadeForte(1.5);
+  EficienciaBaixa(0.25);
+  MaxDeslocAbsATR(0.5);
+  JanelaExtremos(5);
+  FracaoExaustaoMax(0.70);
+  IntensidadeExaustaoMax(1.0);
+  ReacaoMinATR(0.35);
+  PrazoReacao(3);
+  MostrarPainel(True);
+  MostrarCandidatos(False);
+  MostrarCancelados(False);
+  MostrarExpirados(False);
+  AlertasConfirmacao(False);
+  TamanhoFonteMarcador(8);
+  TamanhoFontePainel(10);
+  RecuoPainelBarras(64);
+  ModoDesenhoPainel(0);
+  CorTextoPainel(clWhite);
+  CorCabecalhoPainel(clAqua);
+  HabilitarAgressao(True);
+  HabilitarBalancaPoder(False);
+  PeriodoBOP(14);
+  TipoMediaBOP(0);
+  ForcaMinBOP(0.25);
+  AvancoMaxAbsBOPATR(0.25);
+  ForcaMaxExhBOP(0.15);
+  FracaoExaustaoBOPMax(0.70);
+  HabilitarWeisWave(False);
+  PeriodoWeisWave(3);
+  JanelaOndasWW(10);
+  MinOndasRefWW(5);
+  IntensidadeForteWW(1.5);
+  AvancoMaxAbsWWATR(0.25);
+  FracaoExaustaoWWMax(0.70);
+  IntensidadeExaustaoWWMax(1.0);
+
+var
+  graficoValido, configValida, horarioValido, precoValido, fluxoValido, fluxoBaseValido : Boolean;
+  configReacaoValida, configComumValida, configBopValida, bopValida, bopDadosValidos, modoFontes : Boolean;
+  bopAbs, bopExhCompra, bopExhVenda, bopComparavelCompra, bopComparavelVenda : Boolean;
+  bopValor, bopRefCompra, bopRefVenda, bopFracaoCompra, bopFracaoVenda : Float;
+  bopLado, bopMotivo, bopBarrasValidas : Integer;
+  atrRefValido, refValida, intensidadeValida : Boolean;
+  dataBarra, horaBarra, minutoBarra, faixaBarra, periodoGrafico, tipoGrafico : Integer;
+  sessaoBarra, barrasSessao, lado, motivo : Integer;
+  compra, venda, delta, deltaPct, intensidade, deslocamento, eficiencia, fechamentoBarra : Float;
+  atrAtual, atrRef, somaTR, trAtual : Float;
+  amostrasATR : Integer;
+  medianaCompra, medianaVenda, medianaRef : Float;
+  nCompra, nVenda, diasCompra, diasVenda, nRef, diasRef : Integer;
+  refLag, refFora, refMinSessao, refDiaCompra, refDiaVenda : Integer;
+  refLado, refInicio, refTotal, refOrdem, refAnterior, refDestino : Integer;
+  refValor, refMediana : Float;
+  amostra : array[0..599] of Float;
+  dadosValidos, forte, candidatoAbs, candidatoExh, exhComparavel, janelaValida, sequenciaValida : Boolean;
+  contexto, janelaLag, topoLag, fundoLag, testeLag : Integer;
+  tick, topoLocal, fundoLocal, fracaoExh : Float;
+
+  // O detector interno congela a onda quando a virada é confirmada.
+  configWwValida, wwDadosValidos, wwInicioConfirmado, wwNovoExtremo : Boolean;
+  wwOndaValida, wwMedianaValida, wwAvancoValido, wwComparavel, wwAbs, wwExh : Boolean;
+  wwDirecao, wwInicio, wwExtremo, wwRompimentos, wwMotivo : Integer;
+  wwOndaLado, wwOndaInicio, wwOndaExtremo, wwDuracao, wwUltimaOnda : Integer;
+  wwLagExtremo, wwLagInicio, wwPasso, wwLag, wwEvento, wwAnteriorLag, wwQtdRef : Integer;
+  wwOrdem, wwDestino, wwAntAmostra, wwMaxBusca : Integer;
+  wwAcumulado, wwSaldo, wwForca, wwMediana, wwIntensidade, wwAvanco, wwFracao, wwValor : Float;
+  wwAmostras : array[1..100] of Float;
+  wwIdadeOrigem, wwLagReacao, wwPassoReacao : Integer;
+
+  // Cada slot guarda o índice do candidato + 1, com zero representando slot livre.
+  ativoAbsCompra, ativoAbsVenda, ativoExhCompra, ativoExhVenda : Integer;
+  fimAbsCompra, fimAbsVenda, fimExhCompra, fimExhVenda : Integer;
+  ativoBopAbsCompra, ativoBopAbsVenda, ativoBopExhCompra, ativoBopExhVenda : Integer;
+  fimBopAbsCompra, fimBopAbsVenda, fimBopExhCompra, fimBopExhVenda : Integer;
+  ativoWwAbsCompra, ativoWwAbsVenda, ativoWwExhCompra, ativoWwExhVenda : Integer;
+  fimWwAbsCompra, fimWwAbsVenda, fimWwExhCompra, fimWwExhVenda : Integer;
+  origemWwAbsCompra, origemWwAbsVenda, origemWwExhCompra, origemWwExhVenda : Integer;
+  reacaoWwAbsCompra, reacaoWwAbsVenda, reacaoWwExhCompra, reacaoWwExhVenda : Integer;
+  ultimoEvento, ignoradosSessao : Integer;
+  ignoradosBopSessao, ignoradosWwSessao : Integer;
+  ativos, terminais : array[1..12] of Integer;
+  origensWw, reacoesWw : array[9..12] of Integer;
+  slot, slotLado, idade, indiceCandidato : Integer;
+  querCandidato, configSlot, slotAbs : Boolean;
+  corCompra, corVenda, fonteMarcador : Integer;
+  ladoMarcador, corMarcador, posMarcador, codigoAbs, codigoExh, codigoUnico : Integer;
+  rotulo, ladoRotulo, fontesAbs, fontesExh, fonteUnica : String;
+  precoMarcador : Float;
+  // Controle de efeito externo, separado das séries causais.
+  alertaUltimaBarra : Integer;
+
+  painelFonte, painelRecuo, painelLag, painelJanela, painelIndice, painelSlot : Integer;
+  painelAtivos, painelRegistros, painelTotalLinhas, painelCor : Integer;
+  painelEvento, painelEventoLag, painelTermino, painelOrigemLag, painelLado, painelLinha : Integer;
+  painelOndaLag, painelReacaoLag : Integer;
+  painelInicioDia, painelInicioHora, painelFimDia, painelFimHora, painelResultado : Integer;
+  painelMax, painelMin, painelPasso, painelTopo, painelReacao : Float;
+  painelTemSegmento, painelTemPreco, painelReacaoValida : Boolean;
+  painelTipo, painelGrupo, painelFinal, painelPublicacao, painelPreco, painelRef, painelMotivo, painelCamposNA : String;
+  painelFonteEvento, painelMetricasBop, painelMetricasWw : String;
+  painelBopRef, painelBopFracao : Float;
+  painelBopComparavel : Boolean;
+  painelLinhas : array[1..28] of String;
+  painelOrigens, painelTerminos, painelResultados, painelSlots, painelReacoes : array[1..17] of Integer;
+
+function Numero(Valor : Float; Casas : Integer; Disponivel : Boolean; Sinal : Boolean) : String;
+begin
+  Result := "NA";
+  if Disponivel then
+  begin
+    Result := FloatToString(Valor, Casas);
+    if Sinal and (Valor > 0) then
+      Result := "+" + Result;
+  end;
+end;
+
+function Carimbo(Dia : Integer; Hora : Integer) : String;
+begin
+  Result := "NA";
+  if (Dia > 0) and (Hora >= 0) and (Hora <= 2359) and (Mod(Hora, 100) < 60) then
+  begin
+    Result := FloatToString(Dia + 19000000, 0) + "T";
+    if Hora < 1000 then
+      Result := Result + "0";
+    if Hora < 100 then
+      Result := Result + "0";
+    if Hora < 10 then
+      Result := Result + "0";
+    Result := Result + FloatToString(Hora, 0);
+  end;
+end;
+
+function TextoLado(LadoAgressor : Integer; Disponivel : Boolean) : String;
+begin
+  Result := "NA";
+  if Disponivel then
+  begin
+    Result := "0";
+    if LadoAgressor = 1 then
+      Result := "C"
+    else if LadoAgressor = -1 then
+      Result := "V";
+  end;
+end;
+
+function TextoEstado(Codigo : Integer) : String;
+begin
+  Result := "LIVRE";
+  if Codigo = 1 then
+    Result := "CANDIDATO"
+  else if Codigo = 2 then
+    Result := "CONFIRMADO"
+  else if Codigo = 4 then
+    Result := "EXPIRADO"
+  else if Codigo > 2 then
+    Result := "CANCELADO";
+end;
+
+function TextoMotivoEvento(Codigo : Integer) : String;
+begin
+  Result := "AGUARDANDO";
+  if Codigo = 2 then
+    Result := "REACAO"
+  else if Codigo = 3 then
+    Result := "CONTINUACAO"
+  else if Codigo = 4 then
+    Result := "PRAZO"
+  else if Codigo = 5 then
+    Result := "SESSAO"
+  else if Codigo = 6 then
+    Result := "LACUNA"
+  else if Codigo = 7 then
+    Result := "SEM_PRECO"
+  else if Codigo = 8 then
+    Result := "CONFIG_INVALIDA"
+  else if Codigo = 9 then
+    Result := "SEM_HORARIO";
+end;
+
+function TextoMotivoDados(Codigo : Integer) : String;
+begin
+  Result := "OK";
+  if Codigo = 1 then
+    Result := "CONFIG_INVALIDA"
+  else if Codigo = 2 then
+    Result := "PERIODO_INCOMPATIVEL"
+  else if Codigo = 3 then
+    Result := "SEM_HORARIO"
+  else if Codigo = 4 then
+    Result := "SEM_PRECO"
+  else if Codigo = 5 then
+    Result := "SEM_AGRESSAO"
+  else if Codigo = 6 then
+    Result := "REF_INSUF"
+  else if Codigo = 7 then
+    Result := "ATR_INSUF"
+  else if Codigo = 8 then
+    Result := "NEUTRO"
+  else if Codigo = 9 then
+    Result := "DESABILITADO"
+  else if Codigo = 10 then
+    Result := "AQUECIMENTO_BOP"
+  else if Codigo = 11 then
+    Result := "BOP_INVALIDA"
+  else if Codigo = 12 then
+    Result := "AGUARDANDO_ONDA"
+  else if Codigo = 13 then
+    Result := "REF_ONDAS_INSUF"
+  else if Codigo = 14 then
+    Result := "SALDO_CONTRARIO";
+end;
+
+function TextoContexto(Codigo : Integer) : String;
+begin
+  Result := "NA";
+  if Codigo = 1 then
+    Result := "INTERIOR"
+  else if Codigo = 2 then
+    Result := "ALTO"
+  else if Codigo = 3 then
+    Result := "BAIXO"
+  else if Codigo = 4 then
+    Result := "AMBOS";
+end;
+
+function SimNao(Valor : Boolean; Disponivel : Boolean) : String;
+begin
+  Result := "NA";
+  if Disponivel then
+  begin
+    Result := "NAO";
+    if Valor then
+      Result := "SIM";
+  end;
+end;
+
+// O código terminal depende somente da idade, continuidade e preços observáveis.
+function ResolverCandidato(LadoAgg : Integer; IdadeBarra : Integer; Prazo : Integer;
+  ConfigOK : Boolean; HorarioOK : Boolean; PrecoOK : Boolean; NovaSessao : Boolean;
+  Continuo : Boolean; FechAtual : Float; MaxCand : Float; MinCand : Float; FechCand : Float;
+  AtrCand : Float; ReacaoMin : Float) : Integer;
+begin
+  Result := 0;
+  if not ConfigOK then
+    Result := 8
+  else if not HorarioOK then
+    Result := 9
+  else if NovaSessao then
+    Result := 5
+  else if not PrecoOK then
+    Result := 7
+  else if not Continuo then
+    Result := 6
+  else if ((LadoAgg = 1) and (FechAtual < MinCand) and (FechCand - FechAtual >= ReacaoMin * AtrCand))
+    or ((LadoAgg = -1) and (FechAtual > MaxCand) and (FechAtual - FechCand >= ReacaoMin * AtrCand)) then
+    Result := 2
+  else if ((LadoAgg = 1) and (FechAtual > MaxCand)) or ((LadoAgg = -1) and (FechAtual < MinCand)) then
+    Result := 3
+  else if IdadeBarra >= Prazo then
+    Result := 4;
+end;
+
+begin
+  periodoGrafico := GraphicOffset();
+  tipoGrafico := GraphicInterval();
+  graficoValido := (tipoGrafico = itMinute) and ((periodoGrafico = 1) or (periodoGrafico = 5));
+  configReacaoValida := (ReacaoMinATR > 0)
+    and (PrazoReacao >= 1) and (PrazoReacao = Round(PrazoReacao));
+  configComumValida := configReacaoValida and (MaxDeslocAbsATR >= 0)
+    and (JanelaExtremos >= 1) and (JanelaExtremos = Round(JanelaExtremos));
+  configValida := configComumValida and (MinDeltaPct >= 0) and (MinDeltaPct <= 100)
+    and (IntensidadeForte > 0) and (EficienciaBaixa >= 0)
+    and (FracaoExaustaoMax > 0) and (FracaoExaustaoMax <= 1) and (IntensidadeExaustaoMax > 0);
+  configBopValida := configComumValida and (PeriodoBOP >= 1) and (PeriodoBOP = Round(PeriodoBOP))
+    and (TipoMediaBOP >= 0) and (TipoMediaBOP <= 3) and (TipoMediaBOP = Round(TipoMediaBOP))
+    and (ForcaMinBOP > 0) and (ForcaMinBOP <= 1) and (AvancoMaxAbsBOPATR >= 0)
+    and (ForcaMaxExhBOP >= 0) and (ForcaMaxExhBOP <= 1)
+    and (FracaoExaustaoBOPMax > 0) and (FracaoExaustaoBOPMax <= 1);
+  configWwValida := configReacaoValida and (PeriodoWeisWave >= 1) and (PeriodoWeisWave = Round(PeriodoWeisWave))
+    and (JanelaOndasWW >= 1) and (JanelaOndasWW <= CapacidadeOndasWW) and (JanelaOndasWW = Round(JanelaOndasWW))
+    and (MinOndasRefWW >= 1) and (MinOndasRefWW <= JanelaOndasWW) and (MinOndasRefWW = Round(MinOndasRefWW))
+    and (IntensidadeForteWW > 0) and (AvancoMaxAbsWWATR >= 0)
+    and (FracaoExaustaoWWMax > 0) and (FracaoExaustaoWWMax <= 1) and (IntensidadeExaustaoWWMax >= 0);
+  modoFontes := not HabilitarAgressao or HabilitarBalancaPoder or HabilitarWeisWave;
+  dataBarra := Date;
+  horaBarra := Time;
+  fechamentoBarra := Close;
+  minutoBarra := Floor(horaBarra / 100) * 60 + Mod(horaBarra, 100);
+  faixaBarra := Floor(minutoBarra / MinutosFaixa);
+  horarioValido := (dataBarra > 0) and (horaBarra >= 0) and (horaBarra <= 2359)
+    and (Mod(horaBarra, 100) < 60);
+  precoValido := (Low > 0) and (High >= Low) and (Open >= Low) and (Open <= High)
+    and (Close >= Low) and (Close <= High);
+  compra := 0;
+  venda := 0;
+  if HabilitarAgressao or HabilitarWeisWave then
+  begin
+    compra := AgressionVolBuy;
+    venda := AgressionVolSell;
+  end;
+  fluxoBaseValido := graficoValido and (compra >= 0) and (venda >= 0) and ((compra + venda) > 0);
+  fluxoValido := HabilitarAgressao and fluxoBaseValido;
+  delta := 0;
+  deltaPct := 0;
+  lado := 0;
+  if fluxoValido then
+  begin
+    delta := compra - venda;
+    deltaPct := 100 * delta / (compra + venda);
+    if delta > 0 then
+      lado := 1
+    else if delta < 0 then
+      lado := -1;
+  end;
+
+  // Cada estado por barra deriva da série anterior. Reavaliações não somam o candle duas vezes.
+  sessaoBarra := 1;
+  barrasSessao := 1;
+  if CurrentBar > 0 then
+  begin
+    sessaoBarra := sessaoBarra[1];
+    if dataBarra = dataBarra[1] then
+      barrasSessao := barrasSessao[1] + 1
+    else
+      sessaoBarra := sessaoBarra + 1;
+  end;
+
+  amostrasATR := 0;
+  somaTR := 0;
+  atrAtual := 0;
+  atrRef := 0;
+  atrRefValido := False;
+  if graficoValido and horarioValido and precoValido then
+  begin
+    trAtual := High - Low;
+    if CurrentBar > 0 then
+    begin
+      if precoValido[1] and horarioValido[1] and ((dataBarra <> dataBarra[1])
+        or (minutoBarra = minutoBarra[1] + periodoGrafico)) then
+      begin
+        // Na abertura, o TR começa na faixa do candle e exclui o gap noturno.
+        if dataBarra = dataBarra[1] then
+          trAtual := Max(trAtual, Max(Abs(High - fechamentoBarra[1]), Abs(Low - fechamentoBarra[1])));
+        amostrasATR := amostrasATR[1];
+        somaTR := somaTR[1];
+        atrAtual := atrAtual[1];
+        if (amostrasATR = PeriodoATR) and (atrAtual > 0) then
+        begin
+          atrRef := atrAtual;
+          atrRefValido := True;
+        end;
+      end;
+    end;
+    if amostrasATR < PeriodoATR then
+    begin
+      amostrasATR := amostrasATR + 1;
+      somaTR := somaTR + trAtual;
+      if amostrasATR = PeriodoATR then
+        atrAtual := somaTR / PeriodoATR;
+    end
+    else
+      atrAtual := ((PeriodoATR - 1) * atrAtual + trAtual) / PeriodoATR;
+  end;
+
+  // Referências por faixa, lado e pregão; os arrays servem somente à ordenação da faixa.
+  medianaCompra := 0;
+  medianaVenda := 0;
+  nCompra := 0;
+  nVenda := 0;
+  diasCompra := 0;
+  diasVenda := 0;
+  if HabilitarAgressao and graficoValido and horarioValido and (CurrentBar > 0) then
+  begin
+    if (dataBarra = dataBarra[1]) and (faixaBarra = faixaBarra[1]) and horarioValido[1] then
+    begin
+      medianaCompra := medianaCompra[1];
+      medianaVenda := medianaVenda[1];
+      nCompra := nCompra[1];
+      nVenda := nVenda[1];
+      diasCompra := diasCompra[1];
+      diasVenda := diasVenda[1];
+    end
+    else
+    begin
+      refMinSessao := Round(Max(1, sessaoBarra - PregoesReferencia));
+      refFora := Round(Min(CurrentBar, LimiteBusca));
+      refLag := barrasSessao;
+      refDiaCompra := 0;
+      refDiaVenda := 0;
+      // A primeira posição consultada é anterior ao pregão atual.
+      while refLag <= refFora do
+      begin
+        if sessaoBarra[refLag] < refMinSessao then
+          refLag := refFora + 1
+        else
+        begin
+          if (sessaoBarra[refLag] < sessaoBarra) and horarioValido[refLag]
+            and (faixaBarra[refLag] = faixaBarra) and precoValido[refLag] and fluxoValido[refLag] then
+          begin
+            if (delta[refLag] > 0) and (nCompra < CapacidadeLado) then
+            begin
+              amostra[nCompra] := delta[refLag];
+              nCompra := nCompra + 1;
+              if refDiaCompra <> sessaoBarra[refLag] then
+              begin
+                diasCompra := diasCompra + 1;
+                refDiaCompra := sessaoBarra[refLag];
+              end;
+            end
+            else if (delta[refLag] < 0) and (nVenda < CapacidadeLado) then
+            begin
+              amostra[CapacidadeLado + nVenda] := Abs(delta[refLag]);
+              nVenda := nVenda + 1;
+              if refDiaVenda <> sessaoBarra[refLag] then
+              begin
+                diasVenda := diasVenda + 1;
+                refDiaVenda := sessaoBarra[refLag];
+              end;
+            end;
+          end;
+          refLag := refLag + 1;
+        end;
+      end;
+
+      for refLado := 1 to 2 do
+      begin
+        refInicio := 0;
+        refTotal := nCompra;
+        if refLado = 2 then
+        begin
+          refInicio := CapacidadeLado;
+          refTotal := nVenda;
+        end;
+        if ((refLado = 1) and (nCompra >= MinAmostras) and (diasCompra >= MinPregoes))
+          or ((refLado = 2) and (nVenda >= MinAmostras) and (diasVenda >= MinPregoes)) then
+        begin
+          // Amostras de magnitude positiva, ordenadas dentro do intervalo de cada lado.
+          for refOrdem := refInicio + 1 to refInicio + refTotal - 1 do
+          begin
+            refValor := amostra[refOrdem];
+            refDestino := refOrdem;
+            refAnterior := refDestino - 1;
+            while (refAnterior >= refInicio) and (amostra[Round(Max(refInicio, refAnterior))] > refValor) do
+            begin
+              amostra[refDestino] := amostra[refAnterior];
+              refDestino := refAnterior;
+              refAnterior := refAnterior - 1;
+            end;
+            amostra[refDestino] := refValor;
+          end;
+          refMediana := (amostra[refInicio + Floor((refTotal - 1) / 2)]
+            + amostra[refInicio + Floor(refTotal / 2)]) / 2;
+          if refLado = 1 then
+            medianaCompra := refMediana
+          else
+            medianaVenda := refMediana;
+        end;
+      end;
+    end;
+  end;
+
+  medianaRef := 0;
+  nRef := 0;
+  diasRef := 0;
+  if lado = 1 then
+  begin
+    medianaRef := medianaCompra;
+    nRef := nCompra;
+    diasRef := diasCompra;
+  end
+  else if lado = -1 then
+  begin
+    medianaRef := medianaVenda;
+    nRef := nVenda;
+    diasRef := diasVenda;
+  end;
+  refValida := (lado <> 0) and (nRef >= MinAmostras) and (diasRef >= MinPregoes) and (medianaRef > 0);
+  intensidadeValida := fluxoValido and refValida;
+  intensidade := 0;
+  if intensidadeValida then
+    intensidade := Abs(delta) / medianaRef;
+  deslocamento := 0;
+  if atrRefValido then
+    deslocamento := (Close - Open) / atrRef;
+
+  // O diagnóstico e os candidatos usam os mesmos dados e normalização do Delta Efficiency.
+  motivo := 0;
+  if not HabilitarAgressao then
+    motivo := 9
+  else if not configValida then
+    motivo := 1
+  else if not graficoValido then
+    motivo := 2
+  else if not horarioValido then
+    motivo := 3
+  else if not precoValido then
+    motivo := 4
+  else if not fluxoValido then
+    motivo := 5
+  else if lado = 0 then
+    motivo := 8
+  else if not refValida then
+    motivo := 6
+  else if not atrRefValido then
+    motivo := 7;
+  dadosValidos := motivo = 0;
+  forte := False;
+  eficiencia := 0;
+  candidatoAbs := False;
+  if dadosValidos then
+  begin
+    eficiencia := lado * deslocamento / intensidade;
+    forte := (Abs(deltaPct) >= MinDeltaPct) and (intensidade >= IntensidadeForte);
+    candidatoAbs := forte and (eficiencia <= EficienciaBaixa) and (Abs(deslocamento) <= MaxDeslocAbsATR);
+  end;
+
+  tick := MinPriceIncrement;
+  sequenciaValida := False;
+  if CurrentBar > 0 then
+    sequenciaValida := graficoValido and horarioValido and horarioValido[1]
+      and precoValido and precoValido[1] and (dataBarra = dataBarra[1])
+      and (minutoBarra = minutoBarra[1] + periodoGrafico);
+
+  janelaValida := graficoValido and configComumValida and horarioValido and precoValido
+    and ((HabilitarAgressao and configValida) or (HabilitarBalancaPoder and configBopValida)
+      or (HabilitarWeisWave and configWwValida))
+    and (CurrentBar >= JanelaExtremos) and (barrasSessao > JanelaExtremos);
+  contexto := 0;
+  topoLocal := 0;
+  fundoLocal := 0;
+  topoLag := 0;
+  fundoLag := 0;
+  if janelaValida then
+  begin
+    topoLocal := High[1];
+    fundoLocal := Low[1];
+    topoLag := 1;
+    fundoLag := 1;
+    for janelaLag := 1 to JanelaExtremos do
+    begin
+      if not horarioValido[janelaLag] or not precoValido[janelaLag]
+        or (dataBarra[janelaLag] <> dataBarra)
+        or (minutoBarra[janelaLag] <> minutoBarra - janelaLag * periodoGrafico) then
+        janelaValida := False;
+      // A ordem recente para antiga preserva a barra mais recente no empate.
+      if High[janelaLag] > topoLocal then
+      begin
+        topoLocal := High[janelaLag];
+        topoLag := janelaLag;
+      end;
+      if Low[janelaLag] < fundoLocal then
+      begin
+        fundoLocal := Low[janelaLag];
+        fundoLag := janelaLag;
+      end;
+    end;
+  end;
+  if janelaValida then
+  begin
+    contexto := 1;
+    if High >= topoLocal then
+      contexto := 2;
+    if Low <= fundoLocal then
+    begin
+      if contexto = 2 then
+        contexto := 4
+      else
+        contexto := 3;
+    end;
+  end;
+
+  candidatoExh := False;
+  exhComparavel := False;
+  fracaoExh := 0;
+  testeLag := 0;
+  if dadosValidos and janelaValida and (tick > 0) then
+  begin
+    if (lado = 1) and (High >= topoLocal + tick) then
+      testeLag := topoLag
+    else if (lado = -1) and (Low <= fundoLocal - tick) then
+      testeLag := fundoLag;
+    if testeLag > 0 then
+    begin
+      if forte[testeLag] and (lado[testeLag] = lado) then
+      begin
+        exhComparavel := True;
+        fracaoExh := Abs(delta) / Abs(delta[testeLag]);
+        candidatoExh := (fracaoExh <= FracaoExaustaoMax) and (intensidade <= IntensidadeExaustaoMax);
+      end;
+    end;
+  end;
+
+  // A BOP e sua validade são calculadas independentemente da agressão.
+  bopValor := 0;
+  bopBarrasValidas := 0;
+  bopValida := False;
+  bopLado := 0;
+  bopMotivo := 0;
+  if HabilitarBalancaPoder and configBopValida and graficoValido then
+  begin
+    bopValor := BalanceOfPower(PeriodoBOP, TipoMediaBOP);
+    if horarioValido and precoValido and (High > Low) then
+    begin
+      bopBarrasValidas := 1;
+      if CurrentBar > 0 then
+      begin
+        if sequenciaValida or (horarioValido[1] and precoValido[1] and (dataBarra <> dataBarra[1])) then
+          bopBarrasValidas := bopBarrasValidas[1] + 1;
+      end;
+    end;
+  end;
+  if not HabilitarBalancaPoder then
+    bopMotivo := 9
+  else if not configBopValida then
+    bopMotivo := 1
+  else if not graficoValido then
+    bopMotivo := 2
+  else if not horarioValido then
+    bopMotivo := 3
+  else if not precoValido or (High <= Low) then
+    bopMotivo := 4
+  else if bopBarrasValidas < PeriodoBOP then
+    bopMotivo := 10
+  else if not ((bopValor >= -1) and (bopValor <= 1)) then
+    bopMotivo := 11;
+  bopValida := bopMotivo = 0;
+  if bopValida then
+  begin
+    if bopValor > 0 then
+      bopLado := 1
+    else if bopValor < 0 then
+      bopLado := -1;
+    if not atrRefValido then
+      bopMotivo := 7;
+  end;
+  bopDadosValidos := bopValida and atrRefValido;
+  bopAbs := bopDadosValidos and (Abs(bopValor) >= ForcaMinBOP)
+    and (bopLado * deslocamento <= AvancoMaxAbsBOPATR) and (Abs(deslocamento) <= MaxDeslocAbsATR);
+  bopExhCompra := False;
+  bopExhVenda := False;
+  bopComparavelCompra := False;
+  bopComparavelVenda := False;
+  bopRefCompra := 0;
+  bopRefVenda := 0;
+  bopFracaoCompra := 0;
+  bopFracaoVenda := 0;
+  if bopDadosValidos and janelaValida and (tick > 0) then
+  begin
+    if (bopLado >= 0) and (High >= topoLocal + tick) and bopValida[topoLag]
+      and (bopValor[topoLag] >= ForcaMinBOP) then
+    begin
+      bopComparavelCompra := True;
+      bopRefCompra := bopValor[topoLag];
+      bopFracaoCompra := Abs(bopValor) / Abs(bopRefCompra);
+      bopExhCompra := (bopFracaoCompra <= FracaoExaustaoBOPMax) and (Abs(bopValor) <= ForcaMaxExhBOP);
+    end;
+    if (bopLado <= 0) and (Low <= fundoLocal - tick) and bopValida[fundoLag]
+      and (bopValor[fundoLag] <= -ForcaMinBOP) then
+    begin
+      bopComparavelVenda := True;
+      bopRefVenda := bopValor[fundoLag];
+      bopFracaoVenda := Abs(bopValor) / Abs(bopRefVenda);
+      bopExhVenda := (bopFracaoVenda <= FracaoExaustaoBOPMax) and (Abs(bopValor) <= ForcaMaxExhBOP);
+    end;
+  end;
+
+  // Weis Wave causal: somente extremos cuja virada foi observada fecham uma onda.
+  wwDadosValidos := HabilitarWeisWave and configWwValida and graficoValido and horarioValido
+    and precoValido and fluxoBaseValido;
+  wwDirecao := 0;
+  wwInicio := 0;
+  wwExtremo := 0;
+  wwRompimentos := 0;
+  wwInicioConfirmado := False;
+  wwAcumulado := 0;
+  wwUltimaOnda := 0;
+  wwOndaValida := False;
+  wwOndaLado := 0;
+  wwOndaInicio := 0;
+  wwOndaExtremo := 0;
+  wwDuracao := 0;
+  wwSaldo := 0;
+  wwForca := 0;
+  wwMediana := 0;
+  wwQtdRef := 0;
+  wwIntensidade := 0;
+  wwAvanco := 0;
+  wwFracao := 0;
+  wwMedianaValida := False;
+  wwAvancoValido := False;
+  wwComparavel := False;
+  wwAbs := False;
+  wwExh := False;
+  wwMotivo := 12;
+  if not HabilitarWeisWave then
+    wwMotivo := 9
+  else if not configWwValida then
+    wwMotivo := 1
+  else if not graficoValido then
+    wwMotivo := 2
+  else if not horarioValido then
+    wwMotivo := 3
+  else if not precoValido then
+    wwMotivo := 4
+  else if not fluxoBaseValido then
+    wwMotivo := 5;
+  if CurrentBar > 0 then
+    wwUltimaOnda := wwUltimaOnda[1];
+
+  if wwDadosValidos then
+  begin
+    wwAcumulado := compra - venda;
+    if (CurrentBar > 0) and sequenciaValida and wwDadosValidos[1] then
+    begin
+      wwAcumulado := wwAcumulado[1] + compra - venda;
+      wwDirecao := wwDirecao[1];
+      wwInicio := wwInicio[1];
+      wwExtremo := wwExtremo[1];
+      wwRompimentos := wwRompimentos[1];
+      wwInicioConfirmado := wwInicioConfirmado[1];
+      if wwDirecao = 0 then
+      begin
+        if Close > fechamentoBarra[1] then
+          wwDirecao := 1
+        else if Close < fechamentoBarra[1] then
+          wwDirecao := -1;
+        if wwDirecao <> 0 then
+        begin
+          wwInicio := CurrentBar;
+          wwExtremo := CurrentBar + 1;
+          if ((wwDirecao = 1) and (High[1] > High)) or ((wwDirecao = -1) and (Low[1] < Low)) then
+            wwExtremo := CurrentBar;
+        end;
+      end
+      else
+      begin
+        wwLagExtremo := CurrentBar + 1 - wwExtremo;
+        wwNovoExtremo := ((wwDirecao = 1) and (High > High[wwLagExtremo]))
+          or ((wwDirecao = -1) and (Low < Low[wwLagExtremo]));
+        if wwNovoExtremo then
+        begin
+          wwExtremo := CurrentBar + 1;
+          wwRompimentos := 0;
+        end
+        else if ((wwDirecao = 1) and (Low < Low[wwLagExtremo]))
+          or ((wwDirecao = -1) and (High > High[wwLagExtremo])) then
+          wwRompimentos := wwRompimentos + 1
+        else
+          wwRompimentos := 0;
+
+        if wwRompimentos >= PeriodoWeisWave then
+        begin
+          if wwInicioConfirmado and (wwExtremo > wwInicio) then
+          begin
+            wwOndaValida := True;
+            wwOndaLado := wwDirecao;
+            wwOndaInicio := wwInicio;
+            wwOndaExtremo := wwExtremo;
+            wwDuracao := wwOndaExtremo - wwOndaInicio;
+            wwLagInicio := CurrentBar + 1 - wwOndaInicio;
+            wwSaldo := wwAcumulado[wwLagExtremo] - wwAcumulado[wwLagInicio];
+            wwForca := wwOndaLado * wwSaldo / wwDuracao;
+            if atrRefValido[wwLagExtremo] then
+            begin
+              wwAvancoValido := True;
+              if wwOndaLado = 1 then
+                wwAvanco := (High[wwLagExtremo] - Low[wwLagInicio]) / (wwDuracao * atrRef[wwLagExtremo])
+              else
+                wwAvanco := (High[wwLagInicio] - Low[wwLagExtremo]) / (wwDuracao * atrRef[wwLagExtremo]);
+            end;
+          end;
+
+          // Os candles usados para confirmar a virada pertencem à próxima onda.
+          wwInicio := wwExtremo;
+          wwInicioConfirmado := True;
+          wwDirecao := -wwDirecao;
+          wwExtremo := wwInicio + 1;
+          wwRompimentos := 0;
+          for wwPasso := 1 to wwLagExtremo do
+          begin
+            wwLag := wwLagExtremo - wwPasso;
+            if ((wwDirecao = 1) and (High[wwLag] > High[CurrentBar + 1 - wwExtremo]))
+              or ((wwDirecao = -1) and (Low[wwLag] < Low[CurrentBar + 1 - wwExtremo])) then
+              wwExtremo := CurrentBar + 1 - wwLag;
+          end;
+        end;
+      end;
+    end;
+  end;
+
+  if wwOndaValida then
+  begin
+    // A cadeia contém apenas ondas já concluídas, inclusive em pregões anteriores.
+    wwEvento := wwUltimaOnda;
+    wwAnteriorLag := 0;
+    wwMaxBusca := Round(Min(CurrentBar, LimiteBusca));
+    while (wwEvento > 0) and (wwQtdRef < JanelaOndasWW) do
+    begin
+      wwLag := CurrentBar + 1 - wwEvento;
+      if wwLag > wwMaxBusca then
+        wwEvento := 0
+      else
+      begin
+        if wwOndaLado[wwLag] = wwOndaLado then
+        begin
+          if wwAnteriorLag = 0 then
+            wwAnteriorLag := wwLag;
+          if wwForca[wwLag] > 0 then
+          begin
+            wwQtdRef := wwQtdRef + 1;
+            wwAmostras[wwQtdRef] := wwForca[wwLag];
+          end;
+        end;
+        wwEvento := wwUltimaOnda[wwLag + 1];
+      end;
+    end;
+    if wwQtdRef >= MinOndasRefWW then
+    begin
+      for wwOrdem := 2 to wwQtdRef do
+      begin
+        wwValor := wwAmostras[wwOrdem];
+        wwDestino := wwOrdem;
+        wwAntAmostra := wwDestino - 1;
+        while (wwAntAmostra >= 1) and (wwAmostras[Round(Max(1, wwAntAmostra))] > wwValor) do
+        begin
+          wwAmostras[wwDestino] := wwAmostras[wwAntAmostra];
+          wwDestino := wwAntAmostra;
+          wwAntAmostra := wwAntAmostra - 1;
+        end;
+        wwAmostras[wwDestino] := wwValor;
+      end;
+      wwMediana := (wwAmostras[Floor((wwQtdRef + 1) / 2)] + wwAmostras[Floor((wwQtdRef + 2) / 2)]) / 2;
+      wwMedianaValida := wwMediana > 0;
+    end;
+    wwMotivo := 0;
+    if not wwMedianaValida then
+      wwMotivo := 13
+    else if not wwAvancoValido then
+      wwMotivo := 7
+    else if wwForca < 0 then
+      wwMotivo := 14;
+    if wwMedianaValida then
+      wwIntensidade := wwForca / wwMediana;
+    if wwMotivo = 0 then
+    begin
+      wwAbs := (wwForca > 0) and (wwIntensidade >= IntensidadeForteWW) and (wwAvanco <= AvancoMaxAbsWWATR);
+      if (wwAnteriorLag > 0) and (tick > 0) then
+      begin
+        if wwMedianaValida[wwAnteriorLag] and (wwForca[wwAnteriorLag] > 0)
+          and (wwIntensidade[wwAnteriorLag] >= IntensidadeForteWW) then
+        begin
+          wwLag := CurrentBar + 1 - wwOndaExtremo[wwAnteriorLag];
+          wwLagExtremo := CurrentBar + 1 - wwOndaExtremo;
+          wwComparavel := True;
+          wwFracao := wwForca / wwForca[wwAnteriorLag];
+          wwExh := ((wwOndaLado = 1) and (High[wwLagExtremo] >= High[wwLag] + tick))
+            or ((wwOndaLado = -1) and (Low[wwLagExtremo] <= Low[wwLag] - tick));
+          wwExh := wwExh and (wwFracao <= FracaoExaustaoWWMax) and (wwIntensidade <= IntensidadeExaustaoWWMax)
+            and (wwOndaLado * wwSaldo < wwOndaLado * wwSaldo[wwAnteriorLag]);
+        end;
+      end;
+    end;
+    wwUltimaOnda := CurrentBar + 1;
+  end;
+
+  // Arrays de trabalho são reconstruídos das séries a cada avaliação.
+  for slot := 1 to TotalSlots do
+  begin
+    ativos[slot] := 0;
+    terminais[slot] := EventoNenhum;
+    if slot >= SlotWwAbsCompra then
+    begin
+      origensWw[slot] := 0;
+      reacoesWw[slot] := 0;
+    end;
+  end;
+  ultimoEvento := 0;
+  ignoradosSessao := 0;
+  ignoradosBopSessao := 0;
+  ignoradosWwSessao := 0;
+  if CurrentBar > 0 then
+  begin
+    ativos[SlotAbsCompra] := ativoAbsCompra[1];
+    ativos[SlotAbsVenda] := ativoAbsVenda[1];
+    ativos[SlotExhCompra] := ativoExhCompra[1];
+    ativos[SlotExhVenda] := ativoExhVenda[1];
+    ativos[SlotBopAbsCompra] := ativoBopAbsCompra[1];
+    ativos[SlotBopAbsVenda] := ativoBopAbsVenda[1];
+    ativos[SlotBopExhCompra] := ativoBopExhCompra[1];
+    ativos[SlotBopExhVenda] := ativoBopExhVenda[1];
+    ativos[SlotWwAbsCompra] := ativoWwAbsCompra[1];
+    ativos[SlotWwAbsVenda] := ativoWwAbsVenda[1];
+    ativos[SlotWwExhCompra] := ativoWwExhCompra[1];
+    ativos[SlotWwExhVenda] := ativoWwExhVenda[1];
+    ultimoEvento := ultimoEvento[1];
+    if dataBarra = dataBarra[1] then
+    begin
+      ignoradosSessao := ignoradosSessao[1];
+      ignoradosBopSessao := ignoradosBopSessao[1];
+      ignoradosWwSessao := ignoradosWwSessao[1];
+    end;
+  end;
+  for slot := 1 to TotalSlots do
+  begin
+    slotLado := -1;
+    if Mod(slot, 2) = 1 then
+      slotLado := 1;
+    slotAbs := Mod(slot - 1, 4) < 2;
+    configSlot := configValida and HabilitarAgressao;
+    if slot >= SlotWwAbsCompra then
+      configSlot := configWwValida and HabilitarWeisWave
+    else if slot > SlotExhVenda then
+      configSlot := configBopValida and HabilitarBalancaPoder;
+    indiceCandidato := ativos[slot];
+    if indiceCandidato > 0 then
+    begin
+      idade := CurrentBar + 1 - indiceCandidato;
+      if slot >= SlotWwAbsCompra then
+        idade := CurrentBar + 1 - wwOndaExtremo[idade];
+      terminais[slot] := ResolverCandidato(slotLado, idade, PrazoReacao, configSlot and graficoValido,
+        horarioValido, precoValido, dataBarra <> dataBarra[idade], sequenciaValida,
+        Close, High[idade], Low[idade], fechamentoBarra[idade], atrRef[idade], ReacaoMinATR);
+      if terminais[slot] <> EventoNenhum then
+      begin
+        if slot >= SlotWwAbsCompra then
+        begin
+          origensWw[slot] := indiceCandidato;
+          reacoesWw[slot] := CurrentBar + 1;
+        end;
+        ativos[slot] := 0;
+        ultimoEvento := CurrentBar + 1;
+      end;
+    end;
+    if slot <= SlotExhVenda then
+      querCandidato := (lado = slotLado) and ((slotAbs and candidatoAbs) or (not slotAbs and candidatoExh))
+    else if slot < SlotWwAbsCompra then
+      querCandidato := (slotAbs and bopAbs and (bopLado = slotLado))
+        or ((slot = SlotBopExhCompra) and bopExhCompra) or ((slot = SlotBopExhVenda) and bopExhVenda)
+    else
+      querCandidato := (wwOndaLado = slotLado) and ((slotAbs and wwAbs) or (not slotAbs and wwExh));
+    if querCandidato then
+    begin
+      if slot >= SlotWwAbsCompra then
+      begin
+        // A onda só se torna candidata agora. A reação pode já ter ocorrido após seu extremo.
+        if indiceCandidato > 0 then
+          ignoradosWwSessao := ignoradosWwSessao + 1
+        else
+        begin
+          ativos[slot] := CurrentBar + 1;
+          wwIdadeOrigem := CurrentBar + 1 - wwOndaExtremo;
+          wwPassoReacao := 1;
+          while (wwPassoReacao <= wwIdadeOrigem) and (terminais[slot] = EventoNenhum) do
+          begin
+            wwLagReacao := wwIdadeOrigem - wwPassoReacao;
+            terminais[slot] := ResolverCandidato(slotLado, wwPassoReacao, PrazoReacao, configSlot and graficoValido,
+              horarioValido[wwLagReacao], precoValido[wwLagReacao], dataBarra[wwLagReacao] <> dataBarra[wwIdadeOrigem],
+              sequenciaValida[wwLagReacao], fechamentoBarra[wwLagReacao], High[wwIdadeOrigem], Low[wwIdadeOrigem],
+              fechamentoBarra[wwIdadeOrigem], atrRef[wwIdadeOrigem], ReacaoMinATR);
+            wwPassoReacao := wwPassoReacao + 1;
+          end;
+          if terminais[slot] <> EventoNenhum then
+          begin
+            origensWw[slot] := CurrentBar + 1;
+            reacoesWw[slot] := CurrentBar + 1 - wwLagReacao;
+            ativos[slot] := 0;
+            ultimoEvento := CurrentBar + 1;
+          end;
+        end;
+      end
+      else if ativos[slot] = 0 then
+        ativos[slot] := CurrentBar + 1
+      else if slot <= SlotExhVenda then
+        ignoradosSessao := ignoradosSessao + 1
+      else
+        ignoradosBopSessao := ignoradosBopSessao + 1;
+    end;
+  end;
+  ativoAbsCompra := ativos[SlotAbsCompra];
+  ativoAbsVenda := ativos[SlotAbsVenda];
+  ativoExhCompra := ativos[SlotExhCompra];
+  ativoExhVenda := ativos[SlotExhVenda];
+  fimAbsCompra := terminais[SlotAbsCompra];
+  fimAbsVenda := terminais[SlotAbsVenda];
+  fimExhCompra := terminais[SlotExhCompra];
+  fimExhVenda := terminais[SlotExhVenda];
+  ativoBopAbsCompra := ativos[SlotBopAbsCompra];
+  ativoBopAbsVenda := ativos[SlotBopAbsVenda];
+  ativoBopExhCompra := ativos[SlotBopExhCompra];
+  ativoBopExhVenda := ativos[SlotBopExhVenda];
+  fimBopAbsCompra := terminais[SlotBopAbsCompra];
+  fimBopAbsVenda := terminais[SlotBopAbsVenda];
+  fimBopExhCompra := terminais[SlotBopExhCompra];
+  fimBopExhVenda := terminais[SlotBopExhVenda];
+  ativoWwAbsCompra := ativos[SlotWwAbsCompra];
+  ativoWwAbsVenda := ativos[SlotWwAbsVenda];
+  ativoWwExhCompra := ativos[SlotWwExhCompra];
+  ativoWwExhVenda := ativos[SlotWwExhVenda];
+  fimWwAbsCompra := terminais[SlotWwAbsCompra];
+  fimWwAbsVenda := terminais[SlotWwAbsVenda];
+  fimWwExhCompra := terminais[SlotWwExhCompra];
+  fimWwExhVenda := terminais[SlotWwExhVenda];
+  origemWwAbsCompra := origensWw[SlotWwAbsCompra];
+  origemWwAbsVenda := origensWw[SlotWwAbsVenda];
+  origemWwExhCompra := origensWw[SlotWwExhCompra];
+  origemWwExhVenda := origensWw[SlotWwExhVenda];
+  reacaoWwAbsCompra := reacoesWw[SlotWwAbsCompra];
+  reacaoWwAbsVenda := reacoesWw[SlotWwAbsVenda];
+  reacaoWwExhCompra := reacoesWw[SlotWwExhCompra];
+  reacaoWwExhVenda := reacoesWw[SlotWwExhVenda];
+
+  corCompra := RGB(49, 214, 92);
+  corVenda := RGB(240, 82, 82);
+  fonteMarcador := Round(Max(8, Min(18, TamanhoFonteMarcador)));
+  // A barra fechada recebe um único marcador por lado de reação.
+  if (CurrentBar > 0) and not LastBarOnChart and precoValido then
+  begin
+    // 1 identifica DELTA, 2 identifica BOP e 4 identifica WW; somas representam coincidências.
+    // O desenho depende somente de eventos terminais com candidato prévio.
+    for ladoMarcador := 1 to 2 do
+    begin
+      codigoAbs := 0;
+      codigoExh := 0;
+      if ladoMarcador = 1 then
+      begin
+        ladoRotulo := "C";
+        corMarcador := corCompra;
+        posMarcador := 0;
+        if HabilitarAgressao and (fimAbsVenda = EventoConfirmado) and (ativoAbsVenda[1] > 0) then
+          codigoAbs := codigoAbs + 1;
+        if HabilitarBalancaPoder and (fimBopAbsVenda = EventoConfirmado) and (ativoBopAbsVenda[1] > 0) then
+          codigoAbs := codigoAbs + 2;
+        if HabilitarWeisWave and (fimWwAbsVenda = EventoConfirmado) and (origemWwAbsVenda > 0) then
+          codigoAbs := codigoAbs + 4;
+        if HabilitarAgressao and (fimExhVenda = EventoConfirmado) and (ativoExhVenda[1] > 0) then
+          codigoExh := codigoExh + 1;
+        if HabilitarBalancaPoder and (fimBopExhVenda = EventoConfirmado) and (ativoBopExhVenda[1] > 0) then
+          codigoExh := codigoExh + 2;
+        if HabilitarWeisWave and (fimWwExhVenda = EventoConfirmado) and (origemWwExhVenda > 0) then
+          codigoExh := codigoExh + 4;
+      end
+      else
+      begin
+        ladoRotulo := "V";
+        corMarcador := corVenda;
+        posMarcador := 2;
+        if HabilitarAgressao and (fimAbsCompra = EventoConfirmado) and (ativoAbsCompra[1] > 0) then
+          codigoAbs := codigoAbs + 1;
+        if HabilitarBalancaPoder and (fimBopAbsCompra = EventoConfirmado) and (ativoBopAbsCompra[1] > 0) then
+          codigoAbs := codigoAbs + 2;
+        if HabilitarWeisWave and (fimWwAbsCompra = EventoConfirmado) and (origemWwAbsCompra > 0) then
+          codigoAbs := codigoAbs + 4;
+        if HabilitarAgressao and (fimExhCompra = EventoConfirmado) and (ativoExhCompra[1] > 0) then
+          codigoExh := codigoExh + 1;
+        if HabilitarBalancaPoder and (fimBopExhCompra = EventoConfirmado) and (ativoBopExhCompra[1] > 0) then
+          codigoExh := codigoExh + 2;
+        if HabilitarWeisWave and (fimWwExhCompra = EventoConfirmado) and (origemWwExhCompra > 0) then
+          codigoExh := codigoExh + 4;
+      end;
+      if (codigoAbs > 0) or (codigoExh > 0) then
+      begin
+        fontesAbs := "DELTA";
+        if codigoAbs = 2 then
+          fontesAbs := "BOP"
+        else if codigoAbs = 3 then
+          fontesAbs := "DELTA+BOP"
+        else if codigoAbs = 4 then
+          fontesAbs := "WW"
+        else if codigoAbs = 5 then
+          fontesAbs := "DELTA+WW"
+        else if codigoAbs = 6 then
+          fontesAbs := "BOP+WW"
+        else if codigoAbs = 7 then
+          fontesAbs := "DELTA+BOP+WW";
+        fontesExh := "DELTA";
+        if codigoExh = 2 then
+          fontesExh := "BOP"
+        else if codigoExh = 3 then
+          fontesExh := "DELTA+BOP"
+        else if codigoExh = 4 then
+          fontesExh := "WW"
+        else if codigoExh = 5 then
+          fontesExh := "DELTA+WW"
+        else if codigoExh = 6 then
+          fontesExh := "BOP+WW"
+        else if codigoExh = 7 then
+          fontesExh := "DELTA+BOP+WW";
+
+        if (codigoAbs > 0) and (codigoExh > 0) then
+        begin
+          if modoFontes then
+            rotulo := "ABS[" + fontesAbs + "] + EXH[" + fontesExh + "] " + ladoRotulo
+          else
+            rotulo := "ABS+EXH " + ladoRotulo;
+        end
+        else
+        begin
+          rotulo := "ABS " + ladoRotulo;
+          codigoUnico := codigoAbs;
+          fonteUnica := fontesAbs;
+          if codigoExh > 0 then
+          begin
+            rotulo := "EXH " + ladoRotulo;
+            codigoUnico := codigoExh;
+            fonteUnica := fontesExh;
+          end;
+          if modoFontes then
+          begin
+            if (codigoUnico = 3) or (codigoUnico >= 5) then
+              rotulo := rotulo + " [" + fonteUnica + "]"
+            else
+              rotulo := fonteUnica + " " + rotulo;
+          end;
+        end;
+        PlotText(rotulo, corMarcador, posMarcador, fonteMarcador);
+      end;
+    end;
+
+    for slot := 1 to TotalSlots do
+    begin
+      rotulo := "ABS";
+      if Mod(slot - 1, 4) >= 2 then
+        rotulo := "EXH";
+      if slot >= SlotWwAbsCompra then
+        rotulo := "WW " + rotulo
+      else if slot > SlotExhVenda then
+        rotulo := "BOP " + rotulo
+      else if modoFontes then
+        rotulo := "DELTA " + rotulo;
+      precoMarcador := High + Max(tick, (High - Low) * 0.1) * (2 + slot);
+      if Mod(slot, 2) = 1 then
+        rotulo := rotulo + " V"
+      else
+      begin
+        rotulo := rotulo + " C";
+        precoMarcador := Low - Max(tick, (High - Low) * 0.1) * (2 + slot);
+      end;
+      if MostrarCandidatos and (ativos[slot] = CurrentBar + 1) then
+        PlotText(rotulo + " CANDIDATO", clAqua, 3, fonteMarcador, precoMarcador);
+      if MostrarExpirados and (terminais[slot] = EventoExpirado) then
+        PlotText(rotulo + " EXPIRADO", clSilver, 3, fonteMarcador, precoMarcador);
+      if MostrarCancelados and (terminais[slot] > EventoConfirmado) and (terminais[slot] <> EventoExpirado) then
+        PlotText(rotulo + " CANCELADO", clGray, 3, fonteMarcador, precoMarcador);
+    end;
+  end;
+
+  // O primeiro encontro da última barra é a carga. Só a sucessora nova pode alertar.
+  if AlertasConfirmacao and LastBarOnChart and (CurrentBar + 1 > alertaUltimaBarra) then
+  begin
+    if (alertaUltimaBarra > 0) and (CurrentBar > 0) then
+    begin
+      if (fimAbsCompra[1] = EventoConfirmado) or (fimBopAbsCompra[1] = EventoConfirmado) or (fimWwAbsCompra[1] = EventoConfirmado) then
+        Alert(corVenda);
+      if (fimAbsVenda[1] = EventoConfirmado) or (fimBopAbsVenda[1] = EventoConfirmado) or (fimWwAbsVenda[1] = EventoConfirmado) then
+        Alert(corCompra);
+      if (fimExhCompra[1] = EventoConfirmado) or (fimBopExhCompra[1] = EventoConfirmado) or (fimWwExhCompra[1] = EventoConfirmado) then
+        Alert(corVenda);
+      if (fimExhVenda[1] = EventoConfirmado) or (fimBopExhVenda[1] = EventoConfirmado) or (fimWwExhVenda[1] = EventoConfirmado) then
+        Alert(corCompra);
+    end;
+    alertaUltimaBarra := CurrentBar + 1;
+  end;
+
+  if LastBarOnChart and MostrarPainel then
+  begin
+    painelLinhas[1] := "ABS_EXH_CONFIRMED_V1 | ATIVO=" + GetAsset()
+      + " | PER=" + FloatToString(periodoGrafico, 0) + " MIN | PUB=" + Carimbo(dataBarra, horaBarra);
+    painelLinhas[2] := "GRUPO | TIPO | EST | AGG | REACAO | CAND | FIM | PUB | DELTA | D_PCT | INT | EFF | EXH_REL | ATR | REAC_ATR | CTX | C/H/L | REF_H/L | MOTIVO";
+    if modoFontes then
+    begin
+      painelLinhas[1] := "ABS_EXH_CONFIRMED_V2 | ATIVO=" + GetAsset()
+        + " | PER=" + FloatToString(periodoGrafico, 0) + " MIN | PUB=" + Carimbo(dataBarra, horaBarra)
+        + " | DELTA=" + SimNao(HabilitarAgressao, True) + " | BOP=" + SimNao(HabilitarBalancaPoder, True)
+        + " | WW=" + SimNao(HabilitarWeisWave, True);
+      painelLinhas[2] := "GRUPO | TIPO | EST | TESTE | REACAO | CAND | FIM | PUB | DELTA | D_PCT | INT | EFF | EXH_REL | ATR | REAC_ATR | CTX | C/H/L | REF_H/L | MOTIVO | FONTE | BOP | BOP_REF | BOP_REL | AV_ATR";
+    end;
+    if HabilitarWeisWave then
+      painelLinhas[2] := painelLinhas[2] + " | WW_SALDO | WW_N | WW_FORCA | WW_REF | WW_INT | WW_REL | WW_AV_ATR | ONDA_CONF";
+    painelCamposNA := " | NA | NA | NA | NA | NA | NA | NA | NA | NA | NA | NA | NA | NA | NA";
+
+    for painelIndice := 1 to 17 do
+    begin
+      painelSlots[painelIndice] := 0;
+      painelOrigens[painelIndice] := 0;
+      painelTerminos[painelIndice] := 0;
+      painelResultados[painelIndice] := EventoNenhum;
+      painelReacoes[painelIndice] := 0;
+    end;
+    painelAtivos := 0;
+    for painelSlot := 1 to TotalSlots do
+    begin
+      if ((painelSlot <= SlotExhVenda) and HabilitarAgressao)
+        or ((painelSlot >= SlotBopAbsCompra) and (painelSlot <= SlotBopExhVenda) and HabilitarBalancaPoder)
+        or ((painelSlot >= SlotWwAbsCompra) and HabilitarWeisWave) then
+      begin
+        painelAtivos := painelAtivos + 1;
+        painelSlots[painelAtivos] := painelSlot;
+      end;
+    end;
+    painelRegistros := painelAtivos + 5;
+    if CurrentBar > 0 then
+    begin
+      ativos[SlotAbsCompra] := ativoAbsCompra[1];
+      ativos[SlotAbsVenda] := ativoAbsVenda[1];
+      ativos[SlotExhCompra] := ativoExhCompra[1];
+      ativos[SlotExhVenda] := ativoExhVenda[1];
+      ativos[SlotBopAbsCompra] := ativoBopAbsCompra[1];
+      ativos[SlotBopAbsVenda] := ativoBopAbsVenda[1];
+      ativos[SlotBopExhCompra] := ativoBopExhCompra[1];
+      ativos[SlotBopExhVenda] := ativoBopExhVenda[1];
+      ativos[SlotWwAbsCompra] := ativoWwAbsCompra[1];
+      ativos[SlotWwAbsVenda] := ativoWwAbsVenda[1];
+      ativos[SlotWwExhCompra] := ativoWwExhCompra[1];
+      ativos[SlotWwExhVenda] := ativoWwExhVenda[1];
+      for painelIndice := 1 to painelAtivos do
+        painelOrigens[painelIndice] := ativos[painelSlots[painelIndice]];
+
+      // O encadeamento entre barras com eventos evita varrer todo o gráfico a cada tick.
+      painelEvento := ultimoEvento[1];
+      painelIndice := painelAtivos + 1;
+      while (painelEvento > 0) and (painelIndice <= painelRegistros) do
+      begin
+        painelEventoLag := CurrentBar + 1 - painelEvento;
+        terminais[SlotAbsCompra] := fimAbsCompra[painelEventoLag];
+        terminais[SlotAbsVenda] := fimAbsVenda[painelEventoLag];
+        terminais[SlotExhCompra] := fimExhCompra[painelEventoLag];
+        terminais[SlotExhVenda] := fimExhVenda[painelEventoLag];
+        terminais[SlotBopAbsCompra] := fimBopAbsCompra[painelEventoLag];
+        terminais[SlotBopAbsVenda] := fimBopAbsVenda[painelEventoLag];
+        terminais[SlotBopExhCompra] := fimBopExhCompra[painelEventoLag];
+        terminais[SlotBopExhVenda] := fimBopExhVenda[painelEventoLag];
+        terminais[SlotWwAbsCompra] := fimWwAbsCompra[painelEventoLag];
+        terminais[SlotWwAbsVenda] := fimWwAbsVenda[painelEventoLag];
+        terminais[SlotWwExhCompra] := fimWwExhCompra[painelEventoLag];
+        terminais[SlotWwExhVenda] := fimWwExhVenda[painelEventoLag];
+        ativos[SlotAbsCompra] := ativoAbsCompra[painelEventoLag + 1];
+        ativos[SlotAbsVenda] := ativoAbsVenda[painelEventoLag + 1];
+        ativos[SlotExhCompra] := ativoExhCompra[painelEventoLag + 1];
+        ativos[SlotExhVenda] := ativoExhVenda[painelEventoLag + 1];
+        ativos[SlotBopAbsCompra] := ativoBopAbsCompra[painelEventoLag + 1];
+        ativos[SlotBopAbsVenda] := ativoBopAbsVenda[painelEventoLag + 1];
+        ativos[SlotBopExhCompra] := ativoBopExhCompra[painelEventoLag + 1];
+        ativos[SlotBopExhVenda] := ativoBopExhVenda[painelEventoLag + 1];
+        ativos[SlotWwAbsCompra] := origemWwAbsCompra[painelEventoLag];
+        ativos[SlotWwAbsVenda] := origemWwAbsVenda[painelEventoLag];
+        ativos[SlotWwExhCompra] := origemWwExhCompra[painelEventoLag];
+        ativos[SlotWwExhVenda] := origemWwExhVenda[painelEventoLag];
+        reacoesWw[SlotWwAbsCompra] := reacaoWwAbsCompra[painelEventoLag];
+        reacoesWw[SlotWwAbsVenda] := reacaoWwAbsVenda[painelEventoLag];
+        reacoesWw[SlotWwExhCompra] := reacaoWwExhCompra[painelEventoLag];
+        reacoesWw[SlotWwExhVenda] := reacaoWwExhVenda[painelEventoLag];
+        for painelSlot := 1 to TotalSlots do
+        begin
+          if (terminais[painelSlot] <> EventoNenhum) and (painelIndice <= painelRegistros) then
+          begin
+            painelSlots[painelIndice] := painelSlot;
+            painelOrigens[painelIndice] := ativos[painelSlot];
+            painelTerminos[painelIndice] := painelEventoLag;
+            painelResultados[painelIndice] := terminais[painelSlot];
+            if painelSlot >= SlotWwAbsCompra then
+              painelReacoes[painelIndice] := reacoesWw[painelSlot];
+            painelIndice := painelIndice + 1;
+          end;
+        end;
+        painelEvento := ultimoEvento[painelEventoLag + 1];
+      end;
+    end;
+
+    for painelIndice := 1 to painelRegistros do
+    begin
+      painelLinha := painelIndice + 2;
+      painelSlot := painelSlots[painelIndice];
+      painelGrupo := "ATIVO";
+      if painelIndice > painelAtivos then
+        painelGrupo := "FIM";
+      painelLinhas[painelLinha] := painelGrupo + " | NA | SEM_EVENTOS | NA | NA" + painelCamposNA;
+      if modoFontes then
+        painelLinhas[painelLinha] := painelLinhas[painelLinha] + " | NA | NA | NA | NA | NA";
+      if HabilitarWeisWave then
+        painelLinhas[painelLinha] := painelLinhas[painelLinha] + " | NA | NA | NA | NA | NA | NA | NA | NA";
+      if painelSlot > 0 then
+      begin
+        painelTipo := "ABS";
+        if Mod(painelSlot - 1, 4) >= 2 then
+          painelTipo := "EXH";
+        painelFonteEvento := "DELTA";
+        if painelSlot >= SlotWwAbsCompra then
+          painelFonteEvento := "WW"
+        else if painelSlot > SlotExhVenda then
+          painelFonteEvento := "BOP";
+        painelLado := -1;
+        if Mod(painelSlot, 2) = 1 then
+          painelLado := 1;
+        painelLinhas[painelLinha] := painelGrupo + " | " + painelTipo + " | LIVRE | " + TextoLado(painelLado, True)
+          + " | " + TextoLado(-painelLado, True) + painelCamposNA;
+        painelMetricasBop := " | NA | NA | NA | NA";
+        painelMetricasWw := " | NA | NA | NA | NA | NA | NA | NA | NA";
+        if painelOrigens[painelIndice] > 0 then
+        begin
+          painelOrigemLag := CurrentBar + 1 - painelOrigens[painelIndice];
+          painelOndaLag := 0;
+          if painelSlot >= SlotWwAbsCompra then
+          begin
+            painelOndaLag := painelOrigemLag;
+            painelOrigemLag := CurrentBar + 1 - wwOndaExtremo[painelOndaLag];
+          end;
+          painelTermino := painelTerminos[painelIndice];
+          painelResultado := EventoCandidato;
+          painelFinal := "NA";
+          painelPublicacao := Carimbo(dataBarra[painelOrigemLag - 1], horaBarra[painelOrigemLag - 1]);
+          if painelOndaLag > 0 then
+            painelPublicacao := Carimbo(dataBarra[painelOndaLag - 1], horaBarra[painelOndaLag - 1]);
+          painelReacao := 0;
+          painelReacaoValida := False;
+          if painelTermino > 0 then
+          begin
+            painelResultado := painelResultados[painelIndice];
+            painelReacaoLag := painelTermino;
+            if painelReacoes[painelIndice] > 0 then
+              painelReacaoLag := CurrentBar + 1 - painelReacoes[painelIndice];
+            painelFinal := Carimbo(dataBarra[painelReacaoLag], horaBarra[painelReacaoLag]);
+            painelPublicacao := Carimbo(dataBarra[painelTermino - 1], horaBarra[painelTermino - 1]);
+            if ((painelResultado = EventoConfirmado) or (painelResultado = EventoContinuacao)
+              or (painelResultado = EventoExpirado)) and precoValido[painelReacaoLag] and (atrRef[painelOrigemLag] > 0) then
+            begin
+              painelReacao := -painelLado * (fechamentoBarra[painelReacaoLag] - fechamentoBarra[painelOrigemLag])
+                / atrRef[painelOrigemLag];
+              painelReacaoValida := True;
+            end;
+          end;
+          painelPreco := Numero(fechamentoBarra[painelOrigemLag], 2, True, False)
+            + "/" + Numero(High[painelOrigemLag], 2, True, False) + "/" + Numero(Low[painelOrigemLag], 2, True, False);
+          painelRef := Numero(topoLocal[painelOrigemLag], 2, janelaValida[painelOrigemLag], False)
+            + "/" + Numero(fundoLocal[painelOrigemLag], 2, janelaValida[painelOrigemLag], False);
+          painelLinhas[painelLinha] := painelGrupo + " | " + painelTipo + " | " + TextoEstado(painelResultado)
+            + " | " + TextoLado(painelLado, True) + " | " + TextoLado(-painelLado, True)
+            + " | " + Carimbo(dataBarra[painelOrigemLag], horaBarra[painelOrigemLag])
+            + " | " + painelFinal + " | " + painelPublicacao
+            + " | " + Numero(delta[painelOrigemLag], 4, painelSlot <= SlotExhVenda, True)
+            + " | " + Numero(deltaPct[painelOrigemLag], 2, painelSlot <= SlotExhVenda, True)
+            + " | " + Numero(intensidade[painelOrigemLag], 3, painelSlot <= SlotExhVenda, False)
+            + " | " + Numero(eficiencia[painelOrigemLag], 3, (painelSlot <= SlotExhVenda) and (painelTipo = "ABS"), True)
+            + " | " + Numero(fracaoExh[painelOrigemLag], 3, (painelSlot <= SlotExhVenda) and (painelTipo = "EXH"), False)
+            + " | " + Numero(atrRef[painelOrigemLag], 4, True, False)
+            + " | " + Numero(painelReacao, 3, painelReacaoValida, True)
+            + " | " + TextoContexto(contexto[painelOrigemLag])
+            + " | " + painelPreco + " | " + painelRef + " | " + TextoMotivoEvento(painelResultado);
+          if (painelSlot >= SlotBopAbsCompra) and (painelSlot <= SlotBopExhVenda) then
+          begin
+            painelBopRef := bopRefCompra[painelOrigemLag];
+            painelBopFracao := bopFracaoCompra[painelOrigemLag];
+            painelBopComparavel := bopComparavelCompra[painelOrigemLag];
+            if painelLado = -1 then
+            begin
+              painelBopRef := bopRefVenda[painelOrigemLag];
+              painelBopFracao := bopFracaoVenda[painelOrigemLag];
+              painelBopComparavel := bopComparavelVenda[painelOrigemLag];
+            end;
+            painelMetricasBop := " | " + Numero(bopValor[painelOrigemLag], 4, True, True)
+              + " | " + Numero(painelBopRef, 4, (painelTipo = "EXH") and painelBopComparavel, True)
+              + " | " + Numero(painelBopFracao, 3, (painelTipo = "EXH") and painelBopComparavel, False)
+              + " | " + Numero(painelLado * deslocamento[painelOrigemLag], 3, True, True);
+          end;
+          if painelOndaLag > 0 then
+          begin
+            painelMetricasWw := " | " + Numero(wwSaldo[painelOndaLag], 4, True, True)
+              + " | " + Numero(wwDuracao[painelOndaLag], 0, True, False)
+              + " | " + Numero(wwForca[painelOndaLag], 3, True, False)
+              + " | " + Numero(wwMediana[painelOndaLag], 3, wwMedianaValida[painelOndaLag], False)
+              + " | " + Numero(wwIntensidade[painelOndaLag], 3, wwMedianaValida[painelOndaLag], False)
+              + " | " + Numero(wwFracao[painelOndaLag], 3, wwComparavel[painelOndaLag] and (Mod(painelSlot - 1, 4) >= 2), False)
+              + " | " + Numero(wwAvanco[painelOndaLag], 3, wwAvancoValido[painelOndaLag], False)
+              + " | " + Carimbo(dataBarra[painelOndaLag], horaBarra[painelOndaLag]);
+          end;
+        end;
+        if modoFontes then
+          painelLinhas[painelLinha] := painelLinhas[painelLinha] + " | " + painelFonteEvento + painelMetricasBop;
+        if HabilitarWeisWave then
+          painelLinhas[painelLinha] := painelLinhas[painelLinha] + painelMetricasWw;
+      end;
+    end;
+
+    painelLinha := painelRegistros + 3;
+    painelMotivo := "SEM_HISTORICO";
+    if not HabilitarAgressao then
+      painelMotivo := "DESABILITADO";
+    painelLinhas[painelLinha] := "DIAG | C=NA | V=NA | REF=NA | ATR=NA | N=NA | DIAS=NA | MOTIVO=" + painelMotivo;
+    painelLinhas[painelLinha + 1] := "CAND | ABS=NA | EXH=NA | LADO=NA | DELTA=NA | D_PCT=NA | INT=NA | EFF=NA | EXH_REL=NA | CTX=NA | IGN=0";
+    if CurrentBar > 0 then
+    begin
+      painelMotivo := TextoMotivoDados(motivo[1]);
+      painelLinhas[painelLinha] := "DIAG | " + Carimbo(dataBarra[1], horaBarra[1])
+        + " | C=" + Numero(compra[1], 4, HabilitarAgressao and graficoValido and (compra[1] >= 0), False)
+        + " | V=" + Numero(venda[1], 4, HabilitarAgressao and graficoValido and (venda[1] >= 0), False)
+        + " | REF=" + Numero(medianaRef[1], 4, refValida[1], False)
+        + " | ATR=" + Numero(atrRef[1], 4, atrRefValido[1], False)
+        + " | N=" + Numero(nRef[1], 0, fluxoValido[1] and (lado[1] <> 0), False)
+        + " | DIAS=" + Numero(diasRef[1], 0, fluxoValido[1] and (lado[1] <> 0), False)
+        + " | MOTIVO=" + painelMotivo;
+      painelLinhas[painelLinha + 1] := "CAND | ABS=" + SimNao(candidatoAbs[1], dadosValidos[1])
+        + " | EXH=" + SimNao(candidatoExh[1], dadosValidos[1] and janelaValida[1] and (tick > 0))
+        + " | LADO=" + TextoLado(lado[1], fluxoValido[1])
+        + " | DELTA=" + Numero(delta[1], 4, fluxoValido[1], True)
+        + " | D_PCT=" + Numero(deltaPct[1], 2, fluxoValido[1], True)
+        + " | INT=" + Numero(intensidade[1], 3, intensidadeValida[1], False)
+        + " | EFF=" + Numero(eficiencia[1], 3, dadosValidos[1], True)
+        + " | EXH_REL=" + Numero(fracaoExh[1], 3, exhComparavel[1], False)
+        + " | CTX=" + TextoContexto(contexto[1])
+        + " | IGN=" + FloatToString(ignoradosSessao[1], 0);
+    end;
+    if modoFontes then
+      painelLinhas[1] := painelLinhas[1] + " | DELTA_DADOS=" + painelMotivo
+    else
+      painelLinhas[1] := painelLinhas[1] + " | DADOS=" + painelMotivo;
+    painelLinhas[painelLinha + 2] := "LIMITES | D_PCT=" + FloatToString(MinDeltaPct, 2) + " | INT=" + FloatToString(IntensidadeForte, 3)
+      + " | EFF=" + FloatToString(EficienciaBaixa, 3) + " | ABS_ATR=" + FloatToString(MaxDeslocAbsATR, 3)
+      + " | EXH_REL=" + FloatToString(FracaoExaustaoMax, 3) + " | EXH_INT=" + FloatToString(IntensidadeExaustaoMax, 3)
+      + " | JANELA=" + FloatToString(JanelaExtremos, 0) + " | REAC_ATR=" + FloatToString(ReacaoMinATR, 3)
+      + " | PRAZO=" + FloatToString(PrazoReacao, 0);
+
+    painelTotalLinhas := painelLinha + 2;
+    if HabilitarBalancaPoder then
+    begin
+      painelMotivo := "SEM_HISTORICO";
+      painelLinhas[painelTotalLinhas + 1] := "BOP DIAG | VALOR=NA | LADO=NA | ATR=NA | MOTIVO=" + painelMotivo;
+      painelLinhas[painelTotalLinhas + 2] := "BOP CAND | ABS=NA | EXH_TESTE_C=NA | EXH_TESTE_V=NA | REF_C=NA | REF_V=NA | REL_C=NA | REL_V=NA | IGN=0";
+      if CurrentBar > 0 then
+      begin
+        painelMotivo := TextoMotivoDados(bopMotivo[1]);
+        painelLinhas[painelTotalLinhas + 1] := "BOP DIAG | " + Carimbo(dataBarra[1], horaBarra[1])
+          + " | VALOR=" + Numero(bopValor[1], 4, bopValida[1], True)
+          + " | LADO=" + TextoLado(bopLado[1], bopValida[1])
+          + " | ATR=" + Numero(atrRef[1], 4, atrRefValido[1], False)
+          + " | AV_ATR=" + Numero(deslocamento[1], 3, atrRefValido[1], True)
+          + " | MOTIVO=" + painelMotivo;
+        painelLinhas[painelTotalLinhas + 2] := "BOP CAND | ABS=" + SimNao(bopAbs[1], bopDadosValidos[1])
+          + " | EXH_TESTE_C=" + SimNao(bopExhCompra[1], bopDadosValidos[1] and janelaValida[1] and (tick > 0))
+          + " | EXH_TESTE_V=" + SimNao(bopExhVenda[1], bopDadosValidos[1] and janelaValida[1] and (tick > 0))
+          + " | REF_C=" + Numero(bopRefCompra[1], 4, bopComparavelCompra[1], True)
+          + " | REF_V=" + Numero(bopRefVenda[1], 4, bopComparavelVenda[1], True)
+          + " | REL_C=" + Numero(bopFracaoCompra[1], 3, bopComparavelCompra[1], False)
+          + " | REL_V=" + Numero(bopFracaoVenda[1], 3, bopComparavelVenda[1], False)
+          + " | IGN=" + FloatToString(ignoradosBopSessao[1], 0);
+      end;
+      painelLinhas[painelTotalLinhas + 3] := "BOP LIMITES | PER=" + FloatToString(PeriodoBOP, 0)
+        + " | MEDIA=" + FloatToString(TipoMediaBOP, 0) + " | FORCA=" + FloatToString(ForcaMinBOP, 3)
+        + " | ABS_AV_ATR=" + FloatToString(AvancoMaxAbsBOPATR, 3)
+        + " | EXH_MAX=" + FloatToString(ForcaMaxExhBOP, 3) + " | EXH_REL=" + FloatToString(FracaoExaustaoBOPMax, 3);
+      painelTotalLinhas := painelTotalLinhas + 3;
+    end;
+    if HabilitarWeisWave then
+    begin
+      painelMotivo := "SEM_HISTORICO";
+      painelLinhas[painelTotalLinhas + 1] := "WW DIAG | LADO=NA | ROMP=NA | MOTIVO=" + painelMotivo;
+      painelLinhas[painelTotalLinhas + 2] := "WW ONDA | EXT=NA | CONF=NA | LADO=NA | SALDO=NA | N=NA | REF_N=NA | INT=NA | ABS=NA | EXH=NA";
+      if CurrentBar > 0 then
+      begin
+        painelMotivo := TextoMotivoDados(wwMotivo[1]);
+        painelLinhas[painelTotalLinhas + 1] := "WW DIAG | " + Carimbo(dataBarra[1], horaBarra[1])
+          + " | LADO=" + TextoLado(wwDirecao[1], wwDadosValidos[1])
+          + " | ROMP=" + Numero(wwRompimentos[1], 0, wwDadosValidos[1], False)
+          + " | MOTIVO=" + painelMotivo + " | IGN=" + FloatToString(ignoradosWwSessao[1], 0);
+        if wwUltimaOnda[1] > 0 then
+        begin
+          painelOndaLag := CurrentBar + 1 - wwUltimaOnda[1];
+          painelOrigemLag := CurrentBar + 1 - wwOndaExtremo[painelOndaLag];
+          painelLinhas[painelTotalLinhas + 2] := "WW ONDA | EXT=" + Carimbo(dataBarra[painelOrigemLag], horaBarra[painelOrigemLag])
+            + " | CONF=" + Carimbo(dataBarra[painelOndaLag], horaBarra[painelOndaLag])
+            + " | LADO=" + TextoLado(wwOndaLado[painelOndaLag], True)
+            + " | SALDO=" + Numero(wwSaldo[painelOndaLag], 4, True, True)
+            + " | N=" + Numero(wwDuracao[painelOndaLag], 0, True, False)
+            + " | REF_N=" + Numero(wwQtdRef[painelOndaLag], 0, True, False)
+            + " | INT=" + Numero(wwIntensidade[painelOndaLag], 3, wwMedianaValida[painelOndaLag], False)
+            + " | ABS=" + SimNao(wwAbs[painelOndaLag], wwMotivo[painelOndaLag] = 0)
+            + " | EXH=" + SimNao(wwExh[painelOndaLag], wwMotivo[painelOndaLag] = 0)
+            + " | MOTIVO=" + TextoMotivoDados(wwMotivo[painelOndaLag]);
+        end;
+      end;
+      painelLinhas[painelTotalLinhas + 3] := "WW LIMITES | PER=" + FloatToString(PeriodoWeisWave, 0)
+        + " | JANELA=" + FloatToString(JanelaOndasWW, 0) + " | MIN_REF=" + FloatToString(MinOndasRefWW, 0)
+        + " | FORTE=" + FloatToString(IntensidadeForteWW, 3) + " | ABS_AV_ATR=" + FloatToString(AvancoMaxAbsWWATR, 3)
+        + " | EXH_REL=" + FloatToString(FracaoExaustaoWWMax, 3) + " | EXH_INT=" + FloatToString(IntensidadeExaustaoWWMax, 3);
+      painelTotalLinhas := painelTotalLinhas + 3;
+    end;
+
+    painelFonte := Round(Max(8, Min(18, TamanhoFontePainel)));
+    painelMax := High;
+    painelMin := Low;
+    painelTemPreco := precoValido;
+    painelJanela := Round(Min(64, CurrentBar));
+    for painelLag := 1 to painelJanela do
+    begin
+      if precoValido[painelLag] then
+      begin
+        if painelTemPreco then
+        begin
+          painelMax := Max(painelMax, High[painelLag]);
+          painelMin := Min(painelMin, Low[painelLag]);
+        end
+        else
+        begin
+          painelMax := High[painelLag];
+          painelMin := Low[painelLag];
+          painelTemPreco := True;
+        end;
+      end;
+    end;
+    if not painelTemPreco then
+    begin
+      painelMax := Max(1, Close);
+      painelMin := painelMax;
+    end;
+    painelPasso := Max(Max(tick, 1), (painelMax - painelMin) / Max(26, 2 * (painelTotalLinhas - 1)));
+    painelTopo := painelMax - painelPasso;
+    painelTemSegmento := False;
+    if CurrentBar > 0 then
+    begin
+      painelRecuo := Round(Min(CurrentBar, Max(1, Min(512, RecuoPainelBarras))));
+      painelInicioDia := dataBarra[painelRecuo];
+      painelInicioHora := horaBarra[painelRecuo];
+      painelLag := painelRecuo - 1;
+      while (painelLag >= 0) and not painelTemSegmento do
+      begin
+        painelFimDia := dataBarra[painelLag];
+        painelFimHora := horaBarra[painelLag];
+        painelTemSegmento := (painelInicioDia <> painelFimDia) or (painelInicioHora <> painelFimHora);
+        painelLag := painelLag - 1;
+      end;
+    end;
+    for painelLinha := 1 to painelTotalLinhas do
+    begin
+      painelCor := CorTextoPainel;
+      if painelLinha <= 2 then
+        painelCor := CorCabecalhoPainel;
+      precoMarcador := painelTopo - (painelLinha - 1) * painelPasso;
+      if painelTemSegmento and (ModoDesenhoPainel = 0) then
+        LineSegment(precoMarcador, precoMarcador, painelInicioDia, painelFimDia, False,
+          painelLinhas[painelLinha], painelCor, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora)
+      else
+        HorizontalLineCustom(precoMarcador, painelCor, 1, 2, painelLinhas[painelLinha], painelFonte, 0, 0, 0, 0);
+    end;
+  end;
+end;

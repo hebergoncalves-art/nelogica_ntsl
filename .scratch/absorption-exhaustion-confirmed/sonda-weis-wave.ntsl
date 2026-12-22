@@ -1,0 +1,39 @@
+input
+  PeriodoWeisWave(3);
+  MostrarDelta(True);
+
+var
+  onda, saldo : Float;
+
+begin
+  // Plot 1: retorno nativo da barra avaliada.
+  // Plot 2: retorno da barra anterior, observado na sucessora.
+  // Plot 3: saldo da agressao da barra para comparar a unidade e o acumulo.
+  if PeriodoWeisWave >= 1 then
+  begin
+    onda := NelogicaWeisWave(PeriodoWeisWave);
+    Plot(onda);
+    SetPlotColor(1, clAqua);
+    if CurrentBar > 0 then
+    begin
+      Plot2(onda[1]);
+      SetPlotColor(2, clYellow);
+    end
+    else
+      NoPlot(2);
+    if MostrarDelta then
+    begin
+      saldo := AgressionVolBuy - AgressionVolSell;
+      Plot3(saldo);
+      SetPlotColor(3, clSilver);
+    end
+    else
+      NoPlot(3);
+  end
+  else
+  begin
+    NoPlot(1);
+    NoPlot(2);
+    NoPlot(3);
+  end;
+end;

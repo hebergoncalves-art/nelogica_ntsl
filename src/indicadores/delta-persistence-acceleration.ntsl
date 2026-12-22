@@ -1,0 +1,815 @@
+const
+  DomIndisponivel = 0;
+  DomCompra = 1;
+  DomVenda = 2;
+  DomMista = 3;
+  DomNeutra = 4;
+  EstadoIndisponivel = 0;
+  EstadoAquecimento = 1;
+  EstadoAcelConf = 2;
+  EstadoAcelParc = 3;
+  EstadoEstavel = 4;
+  EstadoDesacParc = 5;
+  EstadoDesacConf = 6;
+  EstadoDivergencia = 7;
+  EstadoInicio = 8;
+  EstadoInversao = 9;
+  EstadoPerda = 10;
+  EstadoSemPersistencia = 11;
+  MotivoOK = 0;
+  MotivoConfig = 1;
+  MotivoPeriodo = 2;
+  MotivoHorario = 3;
+  MotivoAgressao = 4;
+  MotivoRecente = 5;
+  MotivoAnterior = 6;
+  ReinicioNenhum = 0;
+  ReinicioSessao = 1;
+  ReinicioLacuna = 2;
+  ReinicioDados = 3;
+  BopFamiliaNA = 0;
+  BopFamiliaCont = 1;
+  BopFamiliaDesac = 2;
+  BopFamiliaPerda = 3;
+  BopFamiliaInv = 4;
+  BopFamiliaInicio = 5;
+  BopFamiliaSemDom = 6;
+  BopConfNA = 0;
+  BopConfSim = 1;
+  BopConfParcial = 2;
+  BopConfSem = 3;
+  BopConfDesacordo = 4;
+  BopMotivoOK = 0;
+  BopMotivoConfig = 1;
+  BopMotivoBase = 2;
+  BopMotivoTick = 3;
+  BopMotivoFluxo = 4;
+  BopMotivoOHLC = 5;
+  BopMotivoAmplitude = 6;
+  BopMotivoPreco = 7;
+  BopMotivoNativo = 8;
+
+input
+  JanelaCandles(3);
+  MinPersistenciaPct(60.0);
+  MinPressaoPct(20.0);
+  MinVariacaoPressaoPP(10.0);
+  MinVariacaoCadenciaPct(20.0);
+  MostrarPainel(True);
+  TamanhoFontePainel(10);
+  RecuoPainelBarras(64);
+  ModoDesenhoPainel(0);
+  CorTextoPainel(clWhite);
+  CorCabecalhoPainel(clAqua);
+  HabilitarBalancaPoder(False);
+  MinForcaBOP(0.10);
+  MinVariacaoBOP(0.05);
+  MinAvancoPrecoTicks(2);
+  MostrarMarcadoresBOP(True);
+
+var
+  graficoValido, configValida, horarioValido, precoValido, fluxoValido, barraValida : Boolean;
+  recenteValida, anteriorValida, dominanteRecente, dominanteAnterior, variacaoValida : Boolean;
+  dataBarra, horaBarra, minutoBarra, periodoGrafico, tipoGrafico : Integer;
+  sequenciaValida, reinicio, estado, motivo, cor : Integer;
+  compra, venda, delta, fechamentoBarra : Float;
+  janelaLag, candlesCompra, candlesVenda, nRecente, nAnterior, domRecente, domAnterior : Integer;
+  ladoOrientacao, movPressao, movCadencia : Integer;
+  compraRecente, vendaRecente, saldoRecente, volumeRecente : Float;
+  pressaoRecente, persistenciaRecente, cadenciaRecente : Float;
+  compraAnterior, vendaAnterior, saldoAnterior, volumeAnterior : Float;
+  pressaoAnterior, persistenciaAnterior, cadenciaAnterior : Float;
+  variacaoPressao, variacaoCadencia, variacaoCadenciaPct : Float;
+  configBopValida, bopPrecoUtilizavel, bopNativoValido, bopParValido, bopMovValido, bopVariacaoValida : Boolean;
+  bopPrecoSequencia, bopFamilia, bopLado, bopDomReferencia, bopConfirmacao, bopMotivo : Integer;
+  bopDirecaoAnterior, bopDirecaoRecente, bopDirecaoMov, bopEvolucao, bopEvidencias : Integer;
+  bopValor, bopAnterior, bopVariacao, bopMovTicks, bopTick, bopMovPreco : Float;
+  bopMarcadorElegivel, bopNovoMarcador : Boolean;
+  bopCorMarcador : Integer;
+  bopTextoMarcador : String;
+  bopAlturaMarcador : Float;
+  painelFonte, painelRecuo, painelLag, painelJanela : Integer;
+  painelTotalLinhas : Integer;
+  painelInicioDia, painelInicioHora, painelFimDia, painelFimHora : Integer;
+  painelMax, painelMin, painelPasso, painelTopo : Float;
+  painelTemSegmento : Boolean;
+  painelLinhas : array[1..13] of String;
+
+function Numero(Valor : Float; Casas : Integer; Disponivel : Boolean; Sinal : Boolean) : String;
+begin
+  Result := "NA";
+  if Disponivel then
+  begin
+    Result := FloatToString(Valor, Casas);
+    if Sinal and (Valor > 0) then
+      Result := "+" + Result;
+  end;
+end;
+
+function Carimbo(Dia : Integer; Hora : Integer) : String;
+begin
+  Result := "NA";
+  if (Dia > 0) and (Hora >= 0) and (Hora <= 2359) and (Mod(Hora, 100) < 60) then
+  begin
+    Result := FloatToString(Dia + 19000000, 0) + "T";
+    if Hora < 1000 then
+      Result := Result + "0";
+    if Hora < 100 then
+      Result := Result + "0";
+    if Hora < 10 then
+      Result := Result + "0";
+    Result := Result + FloatToString(Hora, 0);
+  end;
+end;
+
+function TextoDominancia(Codigo : Integer) : String;
+begin
+  Result := "NA";
+  if Codigo = 1 then
+    Result := "C"
+  else if Codigo = 2 then
+    Result := "V"
+  else if Codigo = 3 then
+    Result := "MISTA"
+  else if Codigo = 4 then
+    Result := "NEUTRA";
+end;
+
+function TextoEstado(Codigo : Integer) : String;
+begin
+  Result := "INDISPONIVEL";
+  if Codigo = 1 then
+    Result := "AQUECIMENTO"
+  else if Codigo = 2 then
+    Result := "ACEL_CONF"
+  else if Codigo = 3 then
+    Result := "ACEL_PARC"
+  else if Codigo = 4 then
+    Result := "ESTAVEL"
+  else if Codigo = 5 then
+    Result := "DESAC_PARC"
+  else if Codigo = 6 then
+    Result := "DESAC_CONF"
+  else if Codigo = 7 then
+    Result := "DIVERGENCIA"
+  else if Codigo = 8 then
+    Result := "INICIO"
+  else if Codigo = 9 then
+    Result := "INVERSAO"
+  else if Codigo = 10 then
+    Result := "PERDA_PERSISTENCIA"
+  else if Codigo = 11 then
+    Result := "SEM_PERSISTENCIA";
+end;
+
+function DirecaoVariacao(Valor : Float; Limiar : Float) : Integer;
+begin
+  Result := 0;
+  if Valor >= Limiar then
+    Result := 1
+  else if Valor <= -Limiar then
+    Result := -1;
+end;
+
+function TextoMotivo(Codigo : Integer) : String;
+begin
+  Result := "OK";
+  if Codigo = 1 then
+    Result := "CONFIG_INVALIDA"
+  else if Codigo = 2 then
+    Result := "PERIODO_INCOMPATIVEL"
+  else if Codigo = 3 then
+    Result := "SEM_HORARIO"
+  else if Codigo = 4 then
+    Result := "SEM_AGRESSAO"
+  else if Codigo = 5 then
+    Result := "JANELA_RECENTE_INSUF"
+  else if Codigo = 6 then
+    Result := "JANELA_ANTERIOR_INSUF";
+end;
+
+function TextoReinicio(Codigo : Integer) : String;
+begin
+  Result := "NA";
+  if Codigo = 1 then
+    Result := "SESSAO"
+  else if Codigo = 2 then
+    Result := "LACUNA"
+  else if Codigo = 3 then
+    Result := "DADOS";
+end;
+
+function TextoBopFamilia(Codigo : Integer) : String;
+begin
+  Result := "NA";
+  if Codigo = 1 then Result := "CONT"
+  else if Codigo = 2 then Result := "DESAC"
+  else if Codigo = 3 then Result := "PERDA"
+  else if Codigo = 4 then Result := "INV"
+  else if Codigo = 5 then Result := "INICIO"
+  else if Codigo = 6 then Result := "SEM_DOM";
+end;
+
+function TextoBopConfirmacao(Codigo : Integer) : String;
+begin
+  Result := "NA";
+  if Codigo = 1 then Result := "SIM"
+  else if Codigo = 2 then Result := "PARCIAL"
+  else if Codigo = 3 then Result := "SEM"
+  else if Codigo = 4 then Result := "DESACORDO";
+end;
+
+function TextoBopDirecao(Codigo : Integer; Disponivel : Boolean) : String;
+begin
+  Result := "NA";
+  if Disponivel then
+  begin
+    Result := "NEUTRA";
+    if Codigo = 1 then Result := "C"
+    else if Codigo = -1 then Result := "V";
+  end;
+end;
+
+function TextoBopEvolucao(Codigo : Integer; Disponivel : Boolean) : String;
+begin
+  Result := "NA";
+  if Disponivel then
+  begin
+    Result := "ESTAVEL";
+    if Codigo = 1 then Result := "FORTALECE"
+    else if Codigo = -1 then Result := "ENFRAQUECE";
+  end;
+end;
+
+function TextoBopMotivo(Codigo : Integer) : String;
+begin
+  Result := "OK";
+  if Codigo = 1 then Result := "CONFIG_BOP_INVALIDA"
+  else if Codigo = 2 then Result := "BASE_INDISPONIVEL"
+  else if Codigo = 3 then Result := "SEM_TICK"
+  else if Codigo = 4 then Result := "AQUECIMENTO_FLUXO"
+  else if Codigo = 5 then Result := "OHLC_INVALIDO"
+  else if Codigo = 6 then Result := "AMPLITUDE_ZERO"
+  else if Codigo = 7 then Result := "AQUECIMENTO_PRECO"
+  else if Codigo = 8 then Result := "BOP_INVALIDO";
+end;
+
+begin
+  periodoGrafico := GraphicOffset();
+  tipoGrafico := GraphicInterval();
+  graficoValido := (tipoGrafico = itMinute) and ((periodoGrafico = 1) or (periodoGrafico = 5));
+  configValida := (JanelaCandles >= 2) and (JanelaCandles <= 50) and (JanelaCandles = Round(JanelaCandles))
+    and (MinPersistenciaPct > 50) and (MinPersistenciaPct <= 100)
+    and (MinPressaoPct > 0) and (MinPressaoPct <= 100)
+    and (MinVariacaoPressaoPP > 0) and (MinVariacaoPressaoPP <= 100)
+    and (MinVariacaoCadenciaPct > 0) and (MinVariacaoCadenciaPct <= 100);
+
+  dataBarra := Date;
+  horaBarra := Time;
+  minutoBarra := Floor(horaBarra / 100) * 60 + Mod(horaBarra, 100);
+  horarioValido := (dataBarra > 0) and (horaBarra >= 0) and (horaBarra <= 2359)
+    and (Mod(horaBarra, 100) < 60);
+  fechamentoBarra := Close;
+  precoValido := (Low > 0) and (High >= Low) and (Open >= Low) and (Open <= High)
+    and (Close >= Low) and (Close <= High);
+
+  compra := AgressionVolBuy;
+  venda := AgressionVolSell;
+  fluxoValido := graficoValido and (compra >= 0) and (venda >= 0) and ((compra + venda) > 0);
+  barraValida := configValida and horarioValido and fluxoValido;
+  delta := 0;
+  if fluxoValido then
+    delta := compra - venda;
+
+  // A sequência depende da série anterior e pode ser reavaliada sem duplicar barras.
+  sequenciaValida := 0;
+  reinicio := ReinicioNenhum;
+  if barraValida then
+  begin
+    sequenciaValida := 1;
+    if CurrentBar > 0 then
+    begin
+      if not barraValida[1] then
+        reinicio := ReinicioDados
+      else if dataBarra <> dataBarra[1] then
+        reinicio := ReinicioSessao
+      else if minutoBarra <> minutoBarra[1] + periodoGrafico then
+        reinicio := ReinicioLacuna
+      else
+        sequenciaValida := sequenciaValida[1] + 1;
+    end;
+  end
+  else
+    reinicio := ReinicioDados;
+
+  recenteValida := False;
+  anteriorValida := False;
+  nRecente := 0;
+  nAnterior := 0;
+  if configValida then
+  begin
+    nRecente := Round(Min(JanelaCandles, sequenciaValida));
+    nAnterior := Round(Min(JanelaCandles, Max(0, sequenciaValida - JanelaCandles)));
+    recenteValida := nRecente = JanelaCandles;
+    anteriorValida := nAnterior = JanelaCandles;
+  end;
+
+  compraRecente := 0;
+  vendaRecente := 0;
+  saldoRecente := 0;
+  volumeRecente := 0;
+  pressaoRecente := 0;
+  persistenciaRecente := 0;
+  cadenciaRecente := 0;
+  domRecente := DomIndisponivel;
+  candlesCompra := 0;
+  candlesVenda := 0;
+  if recenteValida then
+  begin
+    for janelaLag := 0 to JanelaCandles - 1 do
+    begin
+      compraRecente := compraRecente + compra[janelaLag];
+      vendaRecente := vendaRecente + venda[janelaLag];
+      if delta[janelaLag] > 0 then
+        candlesCompra := candlesCompra + 1
+      else if delta[janelaLag] < 0 then
+        candlesVenda := candlesVenda + 1;
+    end;
+    saldoRecente := compraRecente - vendaRecente;
+    volumeRecente := compraRecente + vendaRecente;
+    pressaoRecente := 100 * saldoRecente / volumeRecente;
+    cadenciaRecente := saldoRecente / JanelaCandles;
+    domRecente := DomNeutra;
+    if saldoRecente <> 0 then
+    begin
+      domRecente := DomMista;
+      if saldoRecente > 0 then
+        persistenciaRecente := 100 * candlesCompra / JanelaCandles
+      else
+        persistenciaRecente := 100 * candlesVenda / JanelaCandles;
+      if (Abs(pressaoRecente) >= MinPressaoPct) and (persistenciaRecente >= MinPersistenciaPct) then
+      begin
+        if saldoRecente > 0 then
+          domRecente := DomCompra
+        else
+          domRecente := DomVenda;
+      end;
+    end;
+  end;
+
+  // A janela anterior é a janela recente calculada N barras atrás. A contagem
+  // de 2N barras válidas garante continuidade e impede atravessar pregões.
+  compraAnterior := 0;
+  vendaAnterior := 0;
+  saldoAnterior := 0;
+  volumeAnterior := 0;
+  pressaoAnterior := 0;
+  persistenciaAnterior := 0;
+  cadenciaAnterior := 0;
+  domAnterior := DomIndisponivel;
+  if anteriorValida then
+  begin
+    compraAnterior := compraRecente[JanelaCandles];
+    vendaAnterior := vendaRecente[JanelaCandles];
+    saldoAnterior := saldoRecente[JanelaCandles];
+    volumeAnterior := volumeRecente[JanelaCandles];
+    pressaoAnterior := pressaoRecente[JanelaCandles];
+    persistenciaAnterior := persistenciaRecente[JanelaCandles];
+    cadenciaAnterior := cadenciaRecente[JanelaCandles];
+    domAnterior := domRecente[JanelaCandles];
+  end;
+
+  dominanteRecente := (domRecente = DomCompra) or (domRecente = DomVenda);
+  dominanteAnterior := (domAnterior = DomCompra) or (domAnterior = DomVenda);
+  variacaoValida := False;
+  variacaoPressao := 0;
+  variacaoCadencia := 0;
+  variacaoCadenciaPct := 0;
+
+  estado := EstadoIndisponivel;
+  motivo := MotivoOK;
+  if not configValida then
+    motivo := MotivoConfig
+  else if not graficoValido then
+    motivo := MotivoPeriodo
+  else if not horarioValido then
+    motivo := MotivoHorario
+  else if not fluxoValido then
+    motivo := MotivoAgressao
+  else if not recenteValida then
+  begin
+    estado := EstadoAquecimento;
+    motivo := MotivoRecente;
+  end
+  else if not anteriorValida then
+  begin
+    estado := EstadoAquecimento;
+    motivo := MotivoAnterior;
+  end
+  else if not dominanteAnterior then
+  begin
+    estado := EstadoSemPersistencia;
+    if dominanteRecente then
+      estado := EstadoInicio;
+  end
+  else if not dominanteRecente then
+    estado := EstadoPerda
+  else if domRecente <> domAnterior then
+    estado := EstadoInversao
+  else
+  begin
+    variacaoValida := True;
+    ladoOrientacao := 1;
+    if domRecente = DomVenda then
+      ladoOrientacao := -1;
+    // Calcula as diferenças a partir das somas, evitando subtrair percentuais
+    // ou médias já divididos perto dos limiares inclusivos.
+    variacaoPressao := 100 * ladoOrientacao * (saldoRecente * volumeAnterior - saldoAnterior * volumeRecente)
+      / (volumeRecente * volumeAnterior);
+    variacaoCadencia := ladoOrientacao * (saldoRecente - saldoAnterior) / JanelaCandles;
+    variacaoCadenciaPct := 100 * ladoOrientacao * (saldoRecente - saldoAnterior) / Abs(saldoAnterior);
+    movPressao := DirecaoVariacao(variacaoPressao, MinVariacaoPressaoPP);
+    movCadencia := DirecaoVariacao(variacaoCadenciaPct, MinVariacaoCadenciaPct);
+
+    if movPressao * movCadencia < 0 then
+      estado := EstadoDivergencia
+    else if (movPressao = 1) and (movCadencia = 1) then
+      estado := EstadoAcelConf
+    else if (movPressao = -1) and (movCadencia = -1) then
+      estado := EstadoDesacConf
+    else if (movPressao = 1) or (movCadencia = 1) then
+      estado := EstadoAcelParc
+    else if (movPressao = -1) or (movCadencia = -1) then
+      estado := EstadoDesacParc
+    else
+      estado := EstadoEstavel;
+  end;
+
+  // Qualificação complementar. O estado de fluxo acima é independente do BOP.
+  configBopValida := False;
+  bopPrecoUtilizavel := False;
+  bopPrecoSequencia := 0;
+  bopNativoValido := False;
+  bopParValido := False;
+  bopMovValido := False;
+  bopVariacaoValida := False;
+  bopValor := 0;
+  bopAnterior := 0;
+  bopVariacao := 0;
+  bopMovTicks := 0;
+  bopTick := 0;
+  bopMovPreco := 0;
+  bopFamilia := BopFamiliaNA;
+  bopLado := 0;
+  bopDomReferencia := DomIndisponivel;
+  bopConfirmacao := BopConfNA;
+  bopMotivo := BopMotivoBase;
+  bopDirecaoAnterior := 0;
+  bopDirecaoRecente := 0;
+  bopDirecaoMov := 0;
+  bopEvolucao := 0;
+  bopEvidencias := 0;
+  if HabilitarBalancaPoder then
+  begin
+    configBopValida := (JanelaCandles >= 2) and (JanelaCandles <= 50) and (JanelaCandles = Round(JanelaCandles))
+      and (MinForcaBOP > 0) and (MinForcaBOP <= 1) and (MinVariacaoBOP > 0) and (MinVariacaoBOP <= 2)
+      and (MinAvancoPrecoTicks >= 1) and (MinAvancoPrecoTicks = Round(MinAvancoPrecoTicks));
+
+    if estado = EstadoPerda then
+    begin
+      bopFamilia := BopFamiliaPerda;
+      bopDomReferencia := domAnterior;
+    end
+    else if estado = EstadoSemPersistencia then
+      bopFamilia := BopFamiliaSemDom
+    else if dominanteRecente and anteriorValida then
+    begin
+      bopDomReferencia := domRecente;
+      if estado = EstadoInversao then bopFamilia := BopFamiliaInv
+      else if estado = EstadoInicio then bopFamilia := BopFamiliaInicio
+      else if (estado = EstadoDesacConf) or (estado = EstadoDesacParc) then bopFamilia := BopFamiliaDesac
+      else bopFamilia := BopFamiliaCont;
+    end;
+    if bopDomReferencia = DomCompra then bopLado := 1
+    else if bopDomReferencia = DomVenda then bopLado := -1;
+
+    // A média aritmética nativa percorre as barras durante o aquecimento.
+    if configBopValida and graficoValido then
+    begin
+      bopValor := BalanceOfPower(JanelaCandles, 0);
+      bopNativoValido := (bopValor >= -1) and (bopValor <= 1);
+      bopTick := MinPriceIncrement;
+      bopPrecoUtilizavel := horarioValido and precoValido and (High > Low);
+      if bopPrecoUtilizavel then
+      begin
+        bopPrecoSequencia := 1;
+        if CurrentBar > 0 then
+          if bopPrecoUtilizavel[1] and (dataBarra = dataBarra[1]) and (minutoBarra = minutoBarra[1] + periodoGrafico) then
+            bopPrecoSequencia := bopPrecoSequencia[1] + 1;
+      end;
+    end;
+
+    if not configBopValida then bopMotivo := BopMotivoConfig
+    else if estado = EstadoIndisponivel then bopMotivo := BopMotivoBase
+    else if not precoValido then bopMotivo := BopMotivoOHLC
+    else if High = Low then bopMotivo := BopMotivoAmplitude
+    else if not anteriorValida then bopMotivo := BopMotivoFluxo
+    else if bopPrecoSequencia < 2 * JanelaCandles then bopMotivo := BopMotivoPreco
+    else
+    begin
+      // As duas sequências completas garantem que o lag N pertence ao mesmo trecho.
+      bopAnterior := bopValor[JanelaCandles];
+      bopParValido := bopNativoValido and bopNativoValido[JanelaCandles];
+      if bopParValido then
+      begin
+        bopDirecaoAnterior := DirecaoVariacao(bopAnterior, MinForcaBOP);
+        bopDirecaoRecente := DirecaoVariacao(bopValor, MinForcaBOP);
+        if bopLado <> 0 then
+        begin
+          bopVariacaoValida := True;
+          bopVariacao := bopLado * (bopValor - bopAnterior);
+          // Tolerância relativa apenas para erro de representação do limite inclusivo.
+          bopEvolucao := DirecaoVariacao(bopVariacao, MinVariacaoBOP * (1 - 0.0000000001));
+        end;
+      end;
+      if bopTick > 0 then
+      begin
+        bopMovValido := True;
+        bopMovPreco := fechamentoBarra - fechamentoBarra[JanelaCandles];
+        bopMovTicks := bopMovPreco / bopTick;
+        bopDirecaoMov := DirecaoVariacao(bopMovPreco, MinAvancoPrecoTicks * bopTick);
+      end;
+      if not bopMovValido then bopMotivo := BopMotivoTick
+      else if not bopParValido then bopMotivo := BopMotivoNativo
+      else bopMotivo := BopMotivoOK;
+    end;
+
+    if (bopMotivo = BopMotivoOK) and (bopLado <> 0) then
+    begin
+      if (bopFamilia = BopFamiliaDesac) or (bopFamilia = BopFamiliaPerda) then
+      begin
+        if (bopEvolucao = -1) or (bopLado * bopDirecaoRecente <> 1) then
+          bopEvidencias := bopEvidencias + 1;
+        if bopLado * bopDirecaoMov <> 1 then bopEvidencias := bopEvidencias + 1;
+        if bopEvidencias = 2 then bopConfirmacao := BopConfSim
+        else if bopEvidencias = 1 then bopConfirmacao := BopConfParcial
+        else bopConfirmacao := BopConfSem;
+      end
+      else if (bopLado * bopDirecaoRecente < 0) or (bopLado * bopDirecaoMov < 0) then
+        bopConfirmacao := BopConfDesacordo
+      else if (bopLado * bopDirecaoRecente = 1) and (bopLado * bopDirecaoMov = 1) then
+        bopConfirmacao := BopConfSim
+      else if (bopLado * bopDirecaoRecente = 1) or (bopLado * bopDirecaoMov = 1) then
+        bopConfirmacao := BopConfParcial
+      else bopConfirmacao := BopConfSem;
+    end;
+  end;
+
+  // Transições causais: suprimir apenas repetições da mesma leitura confirmada.
+  bopMarcadorElegivel := HabilitarBalancaPoder and MostrarMarcadoresBOP
+    and (((bopConfirmacao = BopConfSim) and (bopFamilia >= BopFamiliaCont) and (bopFamilia <= BopFamiliaInv))
+      or ((bopConfirmacao = BopConfDesacordo) and ((bopFamilia = BopFamiliaCont) or (bopFamilia = BopFamiliaInv))));
+  bopNovoMarcador := bopMarcadorElegivel;
+  if bopMarcadorElegivel and (CurrentBar > 0) then
+    if bopMarcadorElegivel[1] and (bopFamilia = bopFamilia[1]) and (bopLado = bopLado[1])
+      and (bopConfirmacao = bopConfirmacao[1]) then
+      bopNovoMarcador := False;
+
+  cor := RGB(103, 120, 140);
+  if estado = EstadoAcelConf then
+    cor := RGB(49, 214, 92)
+  else if estado = EstadoAcelParc then
+    cor := RGB(230, 208, 60)
+  else if estado = EstadoEstavel then
+    cor := RGB(146, 153, 164)
+  else if estado = EstadoDesacParc then
+    cor := RGB(255, 160, 64)
+  else if estado = EstadoDesacConf then
+    cor := RGB(240, 82, 82)
+  else if estado = EstadoDivergencia then
+    cor := RGB(176, 116, 255)
+  else if estado = EstadoInicio then
+    cor := RGB(45, 210, 205)
+  else if estado = EstadoInversao then
+    cor := RGB(75, 135, 245)
+  else if estado = EstadoPerda then
+    cor := RGB(180, 120, 75)
+  else if estado = EstadoSemPersistencia then
+    cor := RGB(205, 205, 205);
+  // O histograma é publicado somente em barras que já têm uma sucessora.
+  if not LastBarOnChart and recenteValida then
+  begin
+    Plot(pressaoRecente);
+    SetPlotType(1, 1);
+    SetPlotColor(1, cor);
+    if pressaoRecente = 0 then
+      PlotText("0", cor, 3, 8, 0);
+    if bopNovoMarcador then
+    begin
+      bopTextoMarcador := TextoBopFamilia(bopFamilia) + " " + TextoBopDirecao(bopLado, True);
+      bopCorMarcador := RGB(49, 214, 92);
+      if bopLado = -1 then bopCorMarcador := RGB(240, 82, 82);
+      if (bopFamilia = BopFamiliaDesac) or (bopFamilia = BopFamiliaPerda) then
+        bopCorMarcador := RGB(255, 160, 64);
+      if bopConfirmacao = BopConfDesacordo then
+      begin
+        bopTextoMarcador := "DESACORDO " + TextoBopDirecao(bopLado, True);
+        bopCorMarcador := RGB(176, 116, 255);
+      end;
+      bopAlturaMarcador := pressaoRecente + 6;
+      if pressaoRecente < 0 then bopAlturaMarcador := pressaoRecente - 6;
+      PlotText(bopTextoMarcador, bopCorMarcador, 3, 8, bopAlturaMarcador);
+    end;
+  end
+  else
+    NoPlot(1);
+  if graficoValido and configValida then
+  begin
+    Plot2(0);
+    SetPlotColor(2, RGB(146, 153, 164));
+  end
+  else
+    NoPlot(2);
+
+  if LastBarOnChart and MostrarPainel then
+  begin
+    painelFonte := Round(Max(8, Min(18, TamanhoFontePainel)));
+    painelLinhas[1] := "DELTA_PERSISTENCE_ACCELERATION_V1 | ATIVO=" + GetAsset()
+      + " | PER=" + FloatToString(periodoGrafico, 0);
+    if tipoGrafico = itMinute then
+      painelLinhas[1] := painelLinhas[1] + " MIN"
+    else
+      painelLinhas[1] := painelLinhas[1] + " | TIPO=" + FloatToString(tipoGrafico, 0);
+    painelLinhas[1] := painelLinhas[1] + " | EST=FECHADO | PUB=" + Carimbo(dataBarra, horaBarra);
+    painelLinhas[2] := "DATA/HORA | CLOSE | DOM | P_PCT | PERS_PCT | CAD | DP_PP | DCAD_PCT | EST";
+    painelTotalLinhas := 11;
+    if HabilitarBalancaPoder then
+    begin
+      painelLinhas[2] := painelLinhas[2] + " | BOP | DBOP | MOV_TK | LEIT | CONF";
+      painelTotalLinhas := 13;
+    end;
+    for painelLag := 1 to 5 do
+    begin
+      painelLinhas[painelLag + 2] := "NA | NA | NA | NA | NA | NA | NA | NA | SEM_HISTORICO";
+      if CurrentBar >= painelLag then
+        painelLinhas[painelLag + 2] := Carimbo(dataBarra[painelLag], horaBarra[painelLag])
+          + " | " + Numero(fechamentoBarra[painelLag], 2, precoValido[painelLag], False)
+          + " | " + TextoDominancia(domRecente[painelLag])
+          + " | " + Numero(pressaoRecente[painelLag], 2, recenteValida[painelLag], True)
+          + " | " + Numero(persistenciaRecente[painelLag], 2, recenteValida[painelLag] and (saldoRecente[painelLag] <> 0), False)
+          + " | " + Numero(cadenciaRecente[painelLag], 4, recenteValida[painelLag], True)
+          + " | " + Numero(variacaoPressao[painelLag], 2, variacaoValida[painelLag], True)
+          + " | " + Numero(variacaoCadenciaPct[painelLag], 2, variacaoValida[painelLag], True)
+          + " | " + TextoEstado(estado[painelLag]);
+      if HabilitarBalancaPoder then
+      begin
+        if CurrentBar >= painelLag then
+        begin
+          painelLinhas[painelLag + 2] := painelLinhas[painelLag + 2]
+            + " | " + Numero(bopValor[painelLag], 4, bopParValido[painelLag], True)
+            + " | " + Numero(bopVariacao[painelLag], 4, bopVariacaoValida[painelLag], True)
+            + " | " + Numero(bopMovTicks[painelLag], 2, bopMovValido[painelLag], True)
+            + " | " + TextoBopFamilia(bopFamilia[painelLag]);
+          if bopLado[painelLag] <> 0 then
+            painelLinhas[painelLag + 2] := painelLinhas[painelLag + 2] + "_" + TextoBopDirecao(bopLado[painelLag], True);
+          painelLinhas[painelLag + 2] := painelLinhas[painelLag + 2] + " | " + TextoBopConfirmacao(bopConfirmacao[painelLag]);
+        end
+        else
+          painelLinhas[painelLag + 2] := painelLinhas[painelLag + 2] + " | NA | NA | NA | NA | NA";
+      end;
+    end;
+    painelLinhas[8] := "REC | C=NA | V=NA | S=NA | T=NA | P=NA | Q=NA | F=NA | DOM=NA | N=NA";
+    painelLinhas[9] := "ANT | C=NA | V=NA | S=NA | T=NA | P=NA | Q=NA | F=NA | DOM=NA | N=NA";
+    painelLinhas[10] := "DIAG | C=NA | V=NA | SEQ=NA | REINICIO=NA | DCAD=NA | MOTIVO=SEM_HISTORICO | CLOSE_OK=NA";
+    if CurrentBar > 0 then
+    begin
+      // Montar os textos no bloco principal para manter compatibilidade com o compilador NTSL.
+      painelLinhas[8] := "REC | C=" + Numero(compraRecente[1], 4, recenteValida[1], False)
+        + " | V=" + Numero(vendaRecente[1], 4, recenteValida[1], False)
+        + " | S=" + Numero(saldoRecente[1], 4, recenteValida[1], True)
+        + " | T=" + Numero(volumeRecente[1], 4, recenteValida[1], False)
+        + " | P=" + Numero(pressaoRecente[1], 2, recenteValida[1], True)
+        + " | Q=" + Numero(persistenciaRecente[1], 2, recenteValida[1] and (saldoRecente[1] <> 0), False)
+        + " | F=" + Numero(cadenciaRecente[1], 4, recenteValida[1], True)
+        + " | DOM=" + TextoDominancia(domRecente[1])
+        + " | N=" + Numero(nRecente[1], 0, configValida and graficoValido, False);
+      painelLinhas[9] := "ANT | C=" + Numero(compraAnterior[1], 4, anteriorValida[1], False)
+        + " | V=" + Numero(vendaAnterior[1], 4, anteriorValida[1], False)
+        + " | S=" + Numero(saldoAnterior[1], 4, anteriorValida[1], True)
+        + " | T=" + Numero(volumeAnterior[1], 4, anteriorValida[1], False)
+        + " | P=" + Numero(pressaoAnterior[1], 2, anteriorValida[1], True)
+        + " | Q=" + Numero(persistenciaAnterior[1], 2, anteriorValida[1] and (saldoAnterior[1] <> 0), False)
+        + " | F=" + Numero(cadenciaAnterior[1], 4, anteriorValida[1], True)
+        + " | DOM=" + TextoDominancia(domAnterior[1])
+        + " | N=" + Numero(nAnterior[1], 0, configValida and graficoValido, False);
+      painelLinhas[10] := "DIAG | C=" + Numero(compra[1], 4, graficoValido and (compra[1] >= 0), False)
+        + " | V=" + Numero(venda[1], 4, graficoValido and (venda[1] >= 0), False)
+        + " | SEQ=" + Numero(sequenciaValida[1], 0, configValida and graficoValido, False)
+        + " | REINICIO=" + TextoReinicio(reinicio[1])
+        + " | DCAD=" + Numero(variacaoCadencia[1], 4, variacaoValida[1], True)
+        + " | MOTIVO=" + TextoMotivo(motivo[1]);
+      if precoValido[1] then
+        painelLinhas[10] := painelLinhas[10] + " | CLOSE_OK=SIM"
+      else
+        painelLinhas[10] := painelLinhas[10] + " | CLOSE_OK=NAO";
+    end;
+    painelLinhas[11] := "LIMITES | N=" + FloatToString(JanelaCandles, 0)
+      + " | PERS_MIN=" + FloatToString(MinPersistenciaPct, 2) + " | P_MIN=" + FloatToString(MinPressaoPct, 2)
+      + " | DP_MIN=" + FloatToString(MinVariacaoPressaoPP, 2) + " | DCAD_MIN=" + FloatToString(MinVariacaoCadenciaPct, 2);
+
+    if HabilitarBalancaPoder then
+    begin
+      painelLinhas[12] := "BOP DIAG | BOP_ANT=NA | BOP_REC=NA | LADO_ANT=NA | LADO_REC=NA | EVOL=NA | MOV_DIR=NA | SEQ=NA | TICK=NA | MOTIVO=SEM_HISTORICO";
+      if CurrentBar > 0 then
+        painelLinhas[12] := "BOP DIAG | BOP_ANT=" + Numero(bopAnterior[1], 4, bopParValido[1], True)
+          + " | BOP_REC=" + Numero(bopValor[1], 4, bopParValido[1], True)
+          + " | LADO_ANT=" + TextoBopDirecao(bopDirecaoAnterior[1], bopParValido[1])
+          + " | LADO_REC=" + TextoBopDirecao(bopDirecaoRecente[1], bopParValido[1])
+          + " | EVOL=" + TextoBopEvolucao(bopEvolucao[1], bopVariacaoValida[1])
+          + " | MOV_DIR=" + TextoBopDirecao(bopDirecaoMov[1], bopMovValido[1])
+          + " | SEQ=" + Numero(bopPrecoSequencia[1], 0, configBopValida and graficoValido, False)
+          + " | TICK=" + Numero(bopTick[1], 4, bopTick[1] > 0, False)
+          + " | MOTIVO=" + TextoBopMotivo(bopMotivo[1]);
+      painelLinhas[13] := "BOP LIMITES | N=" + FloatToString(JanelaCandles, 0)
+        + " | MEDIA=0 | FORCA_MIN=" + FloatToString(MinForcaBOP, 4)
+        + " | DBOP_MIN=" + FloatToString(MinVariacaoBOP, 4) + " | MOV_MIN_TK=" + FloatToString(MinAvancoPrecoTicks, 0);
+    end;
+
+    // Reserva altura para todas as linhas do painel na escala da pressão.
+    painelMax := 25;
+    painelMin := -25;
+    painelJanela := Round(Min(32, CurrentBar));
+    for painelLag := 1 to painelJanela do
+      if recenteValida[painelLag] then
+      begin
+        painelMax := Max(painelMax, pressaoRecente[painelLag]);
+        painelMin := Min(painelMin, pressaoRecente[painelLag]);
+      end;
+    painelPasso := Max(5, (painelMax - painelMin) * painelFonte / 80);
+    painelTopo := painelMax + painelTotalLinhas * painelPasso;
+    Plot3(painelTopo + painelPasso);
+    SetPlotType(3, 0);
+    SetPlotColor(3, RGB(146, 153, 164));
+
+    painelTemSegmento := False;
+    if CurrentBar > 0 then
+    begin
+      painelRecuo := Round(Min(CurrentBar, Max(1, Min(512, RecuoPainelBarras))));
+      painelInicioDia := dataBarra[painelRecuo];
+      painelInicioHora := horaBarra[painelRecuo];
+      if horarioValido[painelRecuo] then
+      begin
+        painelLag := painelRecuo - 1;
+        while (painelLag >= 0) and not painelTemSegmento do
+        begin
+          painelFimDia := dataBarra[painelLag];
+          painelFimHora := horaBarra[painelLag];
+          painelTemSegmento := horarioValido[painelLag]
+            and ((painelInicioDia <> painelFimDia) or (painelInicioHora <> painelFimHora));
+          painelLag := painelLag - 1;
+        end;
+      end;
+    end;
+
+    if painelTemSegmento and (ModoDesenhoPainel = 0) then
+    begin
+      LineSegment(painelTopo, painelTopo, painelInicioDia, painelFimDia, False, painelLinhas[1], CorCabecalhoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - painelPasso, painelTopo - painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[2], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 2 * painelPasso, painelTopo - 2 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[3], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 3 * painelPasso, painelTopo - 3 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[4], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 4 * painelPasso, painelTopo - 4 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[5], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 5 * painelPasso, painelTopo - 5 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[6], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 6 * painelPasso, painelTopo - 6 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[7], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 7 * painelPasso, painelTopo - 7 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[8], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 8 * painelPasso, painelTopo - 8 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[9], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 9 * painelPasso, painelTopo - 9 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[10], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      LineSegment(painelTopo - 10 * painelPasso, painelTopo - 10 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[11], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      if HabilitarBalancaPoder then
+      begin
+        LineSegment(painelTopo - 11 * painelPasso, painelTopo - 11 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[12], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+        LineSegment(painelTopo - 12 * painelPasso, painelTopo - 12 * painelPasso, painelInicioDia, painelFimDia, False, painelLinhas[13], CorTextoPainel, 1, 2, painelFonte, 0, painelInicioHora, painelFimHora);
+      end;
+    end
+    else
+    begin
+      HorizontalLineCustom(painelTopo, CorCabecalhoPainel, 1, 2, painelLinhas[1], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - painelPasso, CorTextoPainel, 1, 2, painelLinhas[2], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 2 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[3], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 3 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[4], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 4 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[5], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 5 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[6], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 6 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[7], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 7 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[8], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 8 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[9], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 9 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[10], painelFonte, 0, 0, 0, 0);
+      HorizontalLineCustom(painelTopo - 10 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[11], painelFonte, 0, 0, 0, 0);
+      if HabilitarBalancaPoder then
+      begin
+        HorizontalLineCustom(painelTopo - 11 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[12], painelFonte, 0, 0, 0, 0);
+        HorizontalLineCustom(painelTopo - 12 * painelPasso, CorTextoPainel, 1, 2, painelLinhas[13], painelFonte, 0, 0, 0, 0);
+      end;
+    end;
+  end
+  else
+    NoPlot(3);
+end;
