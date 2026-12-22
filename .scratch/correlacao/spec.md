@@ -17,6 +17,25 @@
 - `Diagnostico=1..7` substitui a tela operacional pelos dados de um slot. Plots 1–4 indicam abertura, fechamento, referência e variação percentual. Para DI, plot 5 indica `100 × (taxa atual − referência)` em pontos-base quando o feed entrega a taxa em unidades percentuais. O cursor e os gráficos individuais fornecem a comparação por data e hora. O diagnóstico mostra os preços disponibilizados no slot, inclusive quando a inspeção está investigando se são repetidos.
 - Para bloquear a barra aberta, os plots operacionais publicam até a penúltima barra do gráfico. A última fica pendente até o aparecimento da sucessora. As fórmulas não consultam o candle futuro.
 
+## Divergências intermercados no WIN
+
+| Nova entrada | Padrão | Faixa válida |
+| --- | ---: | --- |
+| `MostrarDivergencias` | True | Booleano |
+| `PeriodoPivo` | 3 | Inteiro de 1 a 20 |
+| `ToleranciaBarras` | 2 | Inteiro de 0 a 10; distância máxima quando a fonte antecede o preço |
+| `MaxBarrasEntrePivos` | 60 | Inteiro de 1 a 500 |
+| `ToleranciaPosterior` | −1 | Inteiro de −1 a 10. −1 usa `ToleranciaBarras` para manter a janela simétrica; 0 admite pivôs anteriores ou simultâneos; valores positivos aceitam também pivôs posteriores até o limite escolhido |
+
+1. Aplicar a detecção somente no gráfico temporal WIN de 1 minuto (ticker iniciado por `WIN`, conforme `GetAsset` e `StringStartsWith`), com `Diagnostico=0`, `SeriesConferidas` e `MostrarDivergencias` ativos. Parâmetros inválidos suspendem os sinais, mantendo os plots existentes. Considerar apenas plots 1–6 e 8–12 visíveis e válidos. As médias mantêm a série e o aquecimento de seu perfil atual.
+2. A barra de publicação `t` fornece data e hora; os sinais usam apenas barras até `t-1`. Exigir OHLC válido do WIN, sessão configurada e continuidade de minutos na mesma data. Um valor indisponível ou oculto rompe o trecho da fonte. A ausência de outra fonte não rompe uma linha cujo valor permanece elegível. Fechamentos auxiliares repetidos só são elegíveis conforme as regras de dados existentes e a conferência de séries.
+3. Confirmar topos de `High` e fundos de `Low` do WIN e os pivôs próprios das linhas percentuais. Um extremo pontual ou um platô tem origem na última barra consecutiva de valor igual. Exigir `PeriodoPivo` vizinhos estritamente inferiores (topo) ou superiores (fundo) antes e depois de todo o patamar, no mesmo trecho válido. Um extremo que ainda se estende fica pendente.
+4. Orientar as fontes para o WIN. DI e WDO individuais têm sinal invertido para a comparação, e o grupo inverso também quando `InverterGrupo=False`. Os outros traçados usam o valor apresentado. Em `TipoSomatorio=2`, cesta e médias continuam seguindo a série principal calculada com a configuração efetiva. O desenho sempre usa os valores brutos plotados.
+5. Definir a tolerância posterior efetiva `P` como `ToleranciaBarras` quando `ToleranciaPosterior=-1`, ou como o valor configurado nos demais casos. Para cada pivô de preço de origem `p=t-1-PeriodoPivo-P`, escolher o novo pivô confirmado mais próximo da fonte orientada no intervalo inclusivo de `p-ToleranciaBarras` até `p+P`. Em empate, escolher a origem mais antiga. A ordem dos pivôs da fonte deve ser crescente por linha e tipo de extremo. Quando não houver nova origem elegível, permitir reassociar o último pivô da fonte ao preço atual somente se ele ainda estiver na tolerância, não tiver originado sinal publicado e o preço atual superar todos os extremos de preço previamente associados à mesma origem (maior topo ou menor fundo). Cada origem da fonte pode produzir no máximo um sinal como segundo pivô. O trecho da fonte deve conter a origem de preço e os pivôs associados e suas janelas de confirmação. Entre pares anteriores contínuos de uma origem distinta, dentro de `MaxBarrasEntrePivos`, escolher o maior topo ou menor fundo de preço, mais recente em empate. Registrar o par mesmo sem divergência. A reassociação não altera segmentos já publicados.
+6. Baixista quando a máxima atual do WIN supera a referência e o topo orientado da fonte é estritamente menor. Altista quando a mínima atual é inferior à referência e o fundo orientado da fonte é estritamente maior. Empates de valores entre pivôs não sinalizam. Publicar o segmento com `LineSegment` nas datas/horários e valores reais dos extremos da fonte, sem extrapolação, e `PlotText` com fonte e direção na barra de publicação, na altura do valor do pivô atual da fonte. Usar verde para alta e vermelho para baixa. A latência de publicação é `PeriodoPivo + P + 1` candles após a origem do segundo pivô de preço. Com os padrões são seis candles; com `PeriodoPivo=3` e `ToleranciaPosterior=0`, são quatro. Sinais simultâneos por linha permanecem independentes.
+7. Reconstituir o estado da barra de publicação a partir dos dados das barras anteriores. O gráfico do WIN em 1 minuto fornece no máximo 1440 posições válidas por data; manter o histórico do detector por minuto e fonte, identificando data e índice da barra para impedir leitura de outra sessão ou lacuna. A validação visual de permanência e duplicidade de objetos ocorre no Profit instalado.
+8. Capturar `Date` e `Time` em `dataBarra` e `horaBarra` antes das condicionais. Usar as séries próprias ao consultar a barra anterior e as coordenadas dos segmentos, conforme os avisos posicionais identificados na compilação do Profit.
+
 ## Casos esperados
 
 | Caso | Resultado |
@@ -29,5 +48,14 @@
 | Fechamento de DOLPRO às 18h30, gráfico encerrado às 18h25 | Referência anterior de DOLPRO indisponível na próxima sessão |
 | Direto constante +0,50%; cesta constante +0,08% | Após o aquecimento, média de cada perfil igual à sua série principal, mesmo com ela oculta |
 | DI muda de 13,00 para 13,05 | +0,3846% de variação relativa e +5 pontos-base no diagnóstico |
+| WIN topos 110 e 120, fonte topos +1,00% e +0,80% pareados | Divergência de baixa, segmento dos valores percentuais, publicação confirmada |
+| WIN fundos 100 e 90, fonte fundos −1,00% e −0,80% pareados | Divergência de alta |
+| WIN topos 110 e 120, DI bruto fundos −1,00% e −0,80% pareados | Divergência de baixa na linha DI, usando fundos reais do traçado |
+| Extremo da fonte de valor igual por dois ou mais candles | Um pivô no último candle do platô após a confirmação pelos vizinhos; empate entre os dois pivôs não sinaliza |
+| Intervalo máximo, tolerância, dados inválidos, lacuna, sessão nova ou linha oculta | Somente pares elegíveis e contínuos, sem sinal antecipado ou autorreferência |
+| O segundo pivô da fonte é pareado com um topo interno inferior ao primeiro topo estrutural do WIN; o WIN confirma uma máxima maior ainda dentro da tolerância | Reassociar o pivô da fonte, comparar com a referência de origem distinta e publicar a divergência de baixa. Se já houve sinal nessa origem, não repetir |
+| Ambos os pivôs da linha antecedem o preço em quatro candles, com `PeriodoPivo=3`, `ToleranciaBarras=5` e `ToleranciaPosterior=0` | Publicar a divergência quatro candles após o segundo pivô do preço, com rótulo na altura do pivô da própria linha. Um pivô da fonte posterior ao preço exige tolerância posterior positiva |
+
+Referência adicional: [Manual NTSL — funções gráficas e de string](https://downloadserver-cdn.nelogica.com.br/content/profit/manual_ntsl/ManualNTSL.pdf) (`LineSegment`, `PlotText`, `GetAsset`, `StringStartsWith`). A versão mínima utilizada no terminal deve ser registrada na homologação.
 
 [Manual NTSL](https://downloadserver-cdn.nelogica.com.br/content/profit/manual_ntsl/ManualNTSL.pdf#page=20) · [Horários de ações e índices](https://www.b3.com.br/data/files/99/B7/82/67/8A631A103BBB511AAC094EA8/OC%20050-2026-VNC%20NOVOS%20HORARIOS%20DE%20NEGOCIACAO_PT.pdf) · [Horários de juros](https://www.b3.com.br/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/horario-de-negociacao/derivativos/taxas-de-juros/) · [Horários de câmbio](https://www.b3.com.br/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/horario-de-negociacao/derivativos/cambio-e-dolar-pronto/)

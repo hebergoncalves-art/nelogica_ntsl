@@ -33,6 +33,11 @@ input
   SeriesConferidas(True);
   Diagnostico(0); // 1 a 6 na ordem dos seletores, 7 para o grafico.
   ToleranciaFuturosMin(5); // Minutos apos o inicio para DI, dolar e observacional.
+  MostrarDivergencias(True);
+  PeriodoPivo(3);
+  ToleranciaBarras(2); // Quantos candles a fonte pode antecipar o pivo do preco.
+  MaxBarrasEntrePivos(60);
+  ToleranciaPosterior(-1); // -1 = usar ToleranciaBarras; 0 = nao esperar pivos posteriores.
 
 var
   aberturas, fechamentos, ultimaCotacao, referencia, retorno : Array[1..7] of Float;
@@ -49,16 +54,34 @@ var
   trocaData, graficoValido, candleValido, modoValido, janelaValida, aberturaCoberta : Boolean;
   diretoValido, inversoValido, cestaValida, principalValida, lacunaNoGrafico : Boolean;
 
+  // Historico do detector: 1440 minutos por linha, na mesma data do grafico.
+  valorHistorico : Array[1..17280] of Float;
+  seqLinha, platoLinha, parTopo, parFundo : Array[1..17280] of Integer;
+  sinalTopo, sinalFundo : Array[1..17280] of Boolean;
+  dataHistorico, barraHistorico : Array[1..1440] of Integer;
+  dataBarra, minutoDiv, seqPrecoDiv, seqPrecoAnterior, platoTopoPreco, platoFundoPreco : Integer;
+  baseLinha, posLinha, posCandidato, posReferencia, seqFonteAnterior : Integer;
+  lado, orientacao, lagPivo, lagPreco, lagFonte, tamanhoPlato, vizinho, deslocamento : Integer;
+  toleranciaDepois, amplitudeBusca : Integer;
+  limiteBusca, busca, origemPareada, ultimaOrigem, origemCandidata, melhorOrigem, melhorDist, distancia : Integer;
+  origemReferencia, lagReferencia, corSinal, horaLinha1, horaLinha2 : Integer;
+  configDiv, horarioDiv, precoDivValido, mesmoTrechoDiv, pivoPreco, pivoFonte : Boolean;
+  sinalPareado, ultimoSinal : Boolean;
+  precoAtual, precoVizinho1, precoVizinho2, nivelReferencia, melhorNivel, nivelUltimaOrigem : Float;
+  extremoFonte, valorFonteAtual, valorFonteReferencia : Float;
+  nomeFonte, sentidoTexto : String;
+
 begin
   for linha := 1 to 12 do
     exibePlot[linha] := False;
 
+  dataBarra := Date;
+  horaBarra := Time;
   graficoValido := (GraphicInterval() = itMinute) and (GraphicOffset() = 1);
   modoValido := ((Considerar = 1) or (Considerar = 2)) and
                 ((TipoSomatorio = 1) or (TipoSomatorio = 2));
   if graficoValido and modoValido then
   begin
-    horaBarra := Time;
     horaAnterior := -1;
     inicioTrecho := horaBarra;
     trocaData := True;
@@ -71,8 +94,8 @@ begin
 
     if CurrentBar > 0 then
     begin
-      trocaData := Date <> Date[1];
-      horaAnterior := Time[1];
+      trocaData := dataBarra <> dataBarra[1];
+      horaAnterior := horaBarra[1];
       if not trocaData then
       begin
         lacunaNoGrafico := horaBarra <> CalcTime(horaAnterior, 1);
@@ -249,7 +272,7 @@ begin
     else if Diagnostico = 0 then
     begin
       HorizontalLine(0, clGray);
-      if SeriesConferidas and (not LastBarOnChart) then
+      if SeriesConferidas then
       begin
         for indiceAtivo := 1 to 7 do
           valorPlot[indiceAtivo] := retorno[indiceAtivo];
@@ -279,8 +302,292 @@ begin
     end;
   end;
 
+  // A elegibilidade e o valor sao calculados mesmo na ultima barra; os plots
+  // continuam fechados e a divergencia consulta exclusivamente barras anteriores.
+  configDiv := MostrarDivergencias and graficoValido and modoValido and SeriesConferidas
+    and (Diagnostico = 0) and StringStartsWith(GetAsset(), "WIN")
+    and (PeriodoPivo >= 1) and (PeriodoPivo <= 20) and (PeriodoPivo = Round(PeriodoPivo))
+    and (ToleranciaBarras >= 0) and (ToleranciaBarras <= 10) and (ToleranciaBarras = Round(ToleranciaBarras))
+    and (ToleranciaPosterior >= -1) and (ToleranciaPosterior <= 10)
+    and (ToleranciaPosterior = Round(ToleranciaPosterior))
+    and (MaxBarrasEntrePivos >= 1) and (MaxBarrasEntrePivos <= 500)
+    and (MaxBarrasEntrePivos = Round(MaxBarrasEntrePivos));
+  toleranciaDepois := ToleranciaPosterior;
+  if toleranciaDepois = -1 then
+    toleranciaDepois := ToleranciaBarras;
+  amplitudeBusca := ToleranciaBarras + toleranciaDepois;
+  horarioDiv := configDiv and (dataBarra > 0) and (horaBarra >= 0) and (horaBarra <= 2359)
+    and (Mod(horaBarra, 100) < 60) and (InicioGrafico >= 0) and (FimGrafico <= 2359)
+    and (Mod(InicioGrafico, 100) < 60) and (Mod(FimGrafico, 100) < 60)
+    and (InicioGrafico < FimGrafico) and (horaBarra >= InicioGrafico) and (horaBarra <= FimGrafico);
+  precoDivValido := horarioDiv and (Low > 0) and (High >= Low) and (Open >= Low)
+    and (Open <= High) and (Close >= Low) and (Close <= High);
+  seqPrecoDiv := 0;
+  platoTopoPreco := 0;
+  platoFundoPreco := 0;
+  mesmoTrechoDiv := False;
+  seqPrecoAnterior := 0;
+
+  if horarioDiv then
+  begin
+    minutoDiv := TimeToMinutes(horaBarra) + 1;
+    if (CurrentBar > 0) and (minutoDiv > 1) then
+      if (dataHistorico[minutoDiv - 1] = dataBarra) and
+         (barraHistorico[minutoDiv - 1] = CurrentBar - 1) and
+         (dataBarra = dataBarra[1]) and (horaBarra = CalcTime(horaBarra[1], 1)) then
+      begin
+        seqPrecoAnterior := seqPrecoDiv[1];
+        mesmoTrechoDiv := seqPrecoAnterior > 0;
+      end;
+
+    if precoDivValido then
+    begin
+      seqPrecoDiv := seqPrecoAnterior + 1;
+      platoTopoPreco := 1;
+      platoFundoPreco := 1;
+      if mesmoTrechoDiv then
+      begin
+        if High = High[1] then
+          platoTopoPreco := platoTopoPreco[1] + 1;
+        if Low = Low[1] then
+          platoFundoPreco := platoFundoPreco[1] + 1;
+      end;
+    end;
+
+    // Cada minuto reescreve apenas a sua posicao. Data e CurrentBar impedem
+    // reutilizar memoria de outro pregao, ou atraves de uma lacuna.
+    dataHistorico[minutoDiv] := dataBarra;
+    barraHistorico[minutoDiv] := CurrentBar;
+    for linha := 1 to 12 do
+    begin
+      posLinha := (linha - 1) * 1440 + minutoDiv;
+      seqLinha[posLinha] := 0;
+      platoLinha[posLinha] := 0;
+      valorHistorico[posLinha] := 0;
+      parTopo[posLinha] := 0;
+      parFundo[posLinha] := 0;
+      sinalTopo[posLinha] := False;
+      sinalFundo[posLinha] := False;
+      if (linha <> 7) and precoDivValido and exibePlot[linha] then
+      begin
+        valorHistorico[posLinha] := valorPlot[linha];
+        seqLinha[posLinha] := 1;
+        platoLinha[posLinha] := 1;
+        if mesmoTrechoDiv then
+          if seqLinha[posLinha - 1] > 0 then
+          begin
+            seqLinha[posLinha] := seqLinha[posLinha - 1] + 1;
+            if valorHistorico[posLinha] = valorHistorico[posLinha - 1] then
+              platoLinha[posLinha] := platoLinha[posLinha - 1] + 1;
+          end;
+      end;
+    end;
+
+    // Pivos do preco: o ultimo candle de um plato e sua origem. Ao publicar,
+    // todos os candidatos da fonte dentro da tolerancia ja estao confirmados.
+    lagPivo := PeriodoPivo + 1;
+    lagPreco := lagPivo + toleranciaDepois;
+    if mesmoTrechoDiv and (seqPrecoAnterior >= lagPreco + PeriodoPivo) then
+      for lado := 1 to 2 do
+      begin
+        if lado = 1 then
+        begin
+          precoAtual := High[lagPreco];
+          tamanhoPlato := platoTopoPreco[lagPreco];
+          corSinal := RGB(235, 75, 75);
+          sentidoTexto := "BAIXA";
+        end
+        else
+        begin
+          precoAtual := -Low[lagPreco];
+          tamanhoPlato := platoFundoPreco[lagPreco];
+          corSinal := RGB(45, 205, 105);
+          sentidoTexto := "ALTA";
+        end;
+
+        pivoPreco := (tamanhoPlato > 0) and
+          (seqPrecoAnterior >= lagPreco + tamanhoPlato - 1 + PeriodoPivo);
+        if pivoPreco then
+          for vizinho := 1 to PeriodoPivo do
+          begin
+            if lado = 1 then
+            begin
+              precoVizinho1 := High[lagPreco - vizinho];
+              precoVizinho2 := High[lagPreco + tamanhoPlato - 1 + vizinho];
+            end
+            else
+            begin
+              precoVizinho1 := -Low[lagPreco - vizinho];
+              precoVizinho2 := -Low[lagPreco + tamanhoPlato - 1 + vizinho];
+            end;
+            if (precoAtual <= precoVizinho1) or (precoAtual <= precoVizinho2) then
+              pivoPreco := False;
+          end;
+
+        if pivoPreco then
+          for linha := 1 to 12 do
+          begin
+            baseLinha := (linha - 1) * 1440;
+            posLinha := baseLinha + minutoDiv;
+            seqFonteAnterior := seqLinha[posLinha - 1];
+            if (linha <> 7) and (seqFonteAnterior >= lagPreco) then
+            begin
+              // Topos na orientacao do WIN; para alta, trabalhar com o espelho.
+              orientacao := 1;
+              if (linha = 4) or (linha = 5) or ((linha = 9) and (not InverterGrupo)) then
+                orientacao := -1;
+              if lado = 2 then
+                orientacao := -orientacao;
+
+              // Somente os pares dentro da largura da janela de associacao
+              // podem compartilhar um candidato. Um par sem sinal e provisorio.
+              limiteBusca := Round(Min(amplitudeBusca, seqFonteAnterior - lagPreco));
+              ultimaOrigem := 0;
+              nivelUltimaOrigem := 0;
+              ultimoSinal := False;
+              for busca := 1 to limiteBusca do
+              begin
+                posReferencia := posLinha - busca;
+                if lado = 1 then
+                begin
+                  origemPareada := parTopo[posReferencia];
+                  sinalPareado := sinalTopo[posReferencia];
+                end
+                else
+                begin
+                  origemPareada := parFundo[posReferencia];
+                  sinalPareado := sinalFundo[posReferencia];
+                end;
+                if (origemPareada > 0) and (origemPareada >= ultimaOrigem) then
+                begin
+                  lagReferencia := lagPreco + busca;
+                  if lado = 1 then
+                    nivelReferencia := High[lagReferencia]
+                  else
+                    nivelReferencia := -Low[lagReferencia];
+                  if origemPareada > ultimaOrigem then
+                  begin
+                    ultimaOrigem := origemPareada;
+                    nivelUltimaOrigem := nivelReferencia;
+                    ultimoSinal := sinalPareado;
+                  end
+                  else
+                  begin
+                    if nivelReferencia > nivelUltimaOrigem then
+                      nivelUltimaOrigem := nivelReferencia;
+                    ultimoSinal := ultimoSinal or sinalPareado;
+                  end;
+                end;
+              end;
+
+              melhorOrigem := 0;
+              melhorDist := amplitudeBusca + 1;
+              for deslocamento := 0 to amplitudeBusca do
+              begin
+                lagFonte := lagPivo + deslocamento;
+                origemCandidata := minutoDiv - lagFonte;
+                if (seqFonteAnterior >= lagFonte + PeriodoPivo) and
+                   ((origemCandidata > ultimaOrigem) or
+                    ((origemCandidata = ultimaOrigem) and (not ultimoSinal) and
+                     (precoAtual > nivelUltimaOrigem) and (melhorOrigem = 0))) then
+                begin
+                  posCandidato := posLinha - lagFonte;
+                  tamanhoPlato := platoLinha[posCandidato];
+                  pivoFonte := (tamanhoPlato > 0) and
+                    (seqFonteAnterior >= lagFonte + tamanhoPlato - 1 + PeriodoPivo);
+                  extremoFonte := orientacao * valorHistorico[posCandidato];
+                  if pivoFonte then
+                    for vizinho := 1 to PeriodoPivo do
+                      if (extremoFonte <= orientacao * valorHistorico[posCandidato + vizinho]) or
+                         (extremoFonte <= orientacao * valorHistorico[posCandidato - tamanhoPlato + 1 - vizinho]) then
+                        pivoFonte := False;
+                  distancia := Abs(lagFonte - lagPreco);
+                  // Percorrer do mais recente ao mais antigo; o empate fica com o mais antigo.
+                  if pivoFonte and (distancia <= melhorDist) then
+                  begin
+                    melhorDist := distancia;
+                    melhorOrigem := origemCandidata;
+                  end;
+                end;
+              end;
+
+              if melhorOrigem > 0 then
+              begin
+                if lado = 1 then
+                  parTopo[posLinha] := melhorOrigem
+                else
+                  parFundo[posLinha] := melhorOrigem;
+
+                // Uma nova origem tem prioridade. Se nao houver uma, o ultimo
+                // pivo da fonte sem sinal pode ser associado a um extremo de
+                // preco mais relevante. Comparar sempre com outra origem.
+                limiteBusca := Round(Min(MaxBarrasEntrePivos, seqFonteAnterior - lagPreco));
+                origemReferencia := 0;
+                melhorNivel := 0;
+                for busca := 1 to limiteBusca do
+                begin
+                  posReferencia := posLinha - busca;
+                  if lado = 1 then
+                    origemPareada := parTopo[posReferencia]
+                  else
+                    origemPareada := parFundo[posReferencia];
+                  if (origemPareada > 0) and (origemPareada < melhorOrigem) and
+                     (seqFonteAnterior >= minutoDiv - origemPareada) then
+                  begin
+                    lagReferencia := lagPreco + busca;
+                    if lado = 1 then
+                      nivelReferencia := High[lagReferencia]
+                    else
+                      nivelReferencia := -Low[lagReferencia];
+                    if (origemReferencia = 0) or (nivelReferencia > melhorNivel) then
+                    begin
+                      origemReferencia := origemPareada;
+                      melhorNivel := nivelReferencia;
+                    end;
+                  end;
+                end;
+
+                if (origemReferencia > 0) and (precoAtual > melhorNivel) then
+                begin
+                  valorFonteAtual := valorHistorico[baseLinha + melhorOrigem];
+                  valorFonteReferencia := valorHistorico[baseLinha + origemReferencia];
+                  if orientacao * (valorFonteReferencia - valorFonteAtual) > 0 then
+                  begin
+                    if lado = 1 then
+                      sinalTopo[posLinha] := True
+                    else
+                      sinalFundo[posLinha] := True;
+
+                    if linha = 1 then nomeFonte := GetAsset(Vale)
+                    else if linha = 2 then nomeFonte := GetAsset(SetorFinanceiro)
+                    else if linha = 3 then nomeFonte := GetAsset(Petrobras)
+                    else if linha = 4 then nomeFonte := GetAsset(Juros)
+                    else if linha = 5 then nomeFonte := GetAsset(Dolar)
+                    else if linha = 6 then nomeFonte := GetAsset(Observacional)
+                    else if linha = 8 then nomeFonte := "DIRETO"
+                    else if linha = 9 then nomeFonte := "INVERSO"
+                    else if linha = 10 then nomeFonte := "CESTA"
+                    else if linha = 11 then nomeFonte := "MM CURTA"
+                    else nomeFonte := "MM LONGA";
+
+                    lagReferencia := minutoDiv - origemReferencia;
+                    lagFonte := minutoDiv - melhorOrigem;
+                    horaLinha1 := horaBarra[lagReferencia];
+                    horaLinha2 := horaBarra[lagFonte];
+                    LineSegment(valorFonteReferencia, valorFonteAtual, dataBarra, dataBarra,
+                      False, "", corSinal, 2, 0, 8, 0, horaLinha1, horaLinha2);
+                    // A barra do texto continua sendo a publicacao, na altura do pivo da fonte.
+                    PlotText(nomeFonte + " DIV " + sentidoTexto, corSinal, 3, 8, valorFonteAtual);
+                  end;
+                end;
+              end;
+            end;
+          end;
+      end;
+  end;
+
   for linha := 1 to 12 do
-    if exibePlot[linha] then
+    if exibePlot[linha] and ((Diagnostico <> 0) or (not LastBarOnChart)) then
     begin
       PlotN(linha, valorPlot[linha]);
       SetPlotColor(linha, corPlot[linha]);
