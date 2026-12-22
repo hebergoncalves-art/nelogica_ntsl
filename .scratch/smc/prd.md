@@ -52,10 +52,15 @@ FVG em outro período e níveis de outros períodos ficam para entregas posterio
 
 ## VWAPs ancoradas em eventos estruturais
 
-- Exibir até três VWAPs sobre os preços no modo padrão do SMC, com opções independentes e desligadas por padrão.
+- Exibir as VWAPs BOS, Sweep e Swing sobre os preços no modo padrão do SMC, com opções independentes e desligadas por padrão.
 - A VWAP BOS segue o último BOS externo qualificado. A VWAP Sweep segue o último Grab ou Sweep que capture liquidez de Swing externo ou EQH/EQL. A VWAP Swing segue o último topo ou fundo externo aceito pelo motor estrutural.
 - Cada linha começa a aparecer quando o evento é publicado. O cálculo inclui o candle de origem, atravessa pregões e troca de trecho quando surge uma âncora mais recente.
 - A conferência deve reproduzir os valores calculados por candle e a mesma sequência de trocas no histórico e no Replay. [Especificação das VWAPs](spec.md#vwaps-ancoradas-em-eventos-estruturais)
+- Permitir escolher a âncora original do BOS ou o extremo estrutural da perna que originou o rompimento, nos dois sentidos e inclusive com pivô de origem ainda em formação. Publicar somente após qualificação causal do BOS.
+- Disponibilizar independentemente uma VWAP por OB swing ativo de alta qualidade, ancorada em sua origem, com filtros ajustáveis de ruptura, deslocamento, corpo e evidência de volume ou captura. Preservar os valores históricos já publicados. [Plano aprovado](plano-vwap-bos-ancora-estrutural.md).
+- Permitir também exibir uma VWAP por OB swing ativo sem exigir a classificação de alta qualidade, até a quantidade de blocos de swing configurada.
+- No modo todos, usar exatamente os mesmos OBs Swing confirmados que compõem as caixas visíveis, na mesma ordem. Priorizar a exibição de todas as curvas, inclusive em gráficos de 1 minuto.
+- Após a publicação do OB swing, mostrar a trajetória visual da VWAP desde seu candle de origem até o candle atual. Exibir exclusivamente as curvas dos OBs ativos selecionados e retirar integralmente a curva quando o OB for invalidado ou sair da seleção. Manter os cálculos operacionais causais, sem publicar valores de decisão antes do evento.
 
 ## Mapa de liquidez e qualidade de POIs
 

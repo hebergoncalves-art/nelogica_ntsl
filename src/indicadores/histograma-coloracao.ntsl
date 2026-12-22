@@ -1,0 +1,5 @@
+begin
+  Plot(1);
+  SetPlotType(1, 1);
+  SetPlotWidth(1, 2);
+end;

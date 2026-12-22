@@ -8,6 +8,7 @@ const
   CapacidadeBlocos = 100;
   TotalEspacosBlocos = 600;
   LimiteFaixasPorGrupo = 20;
+  VWAPOBLimiteSegmentos = 400;
   TotalFaixasVisuais = 40;
   CapacidadeFVG = 100;
   TotalEspacosFVG = 300;
@@ -404,6 +405,14 @@ input
   TamanhoFonteTelemetria(10);
   RotulosDetalhadosSMC(False);
   RecuoResumoBarras(64);
+  ModoAncoraVWAPBOS(0);
+  MostrarVWAPOBSwingQualidade(False);
+  MinDispVWAPOB(1.0);
+  MinCorpoVWAPOB(0.65);
+  MinRVOLVWAPOB(1.20);
+  MostrarVWAPTodosOBSwing(False);
+  DesenharVWAPOBDesdeOrigem(True);
+  MaxSegmentosVWAPOB(60);
 
 var
   alertaBarraNova : Boolean;
@@ -424,6 +433,7 @@ var
   dataCandle, horaCandle, quadroAtual, quadroAnterior, listaAtual, listaAnterior : Integer;
   baseAtual, baseAnterior, indiceAtual, indiceAnterior, descarte, primeiroEvento : Integer;
   primeiroGrupo, ultimoGrupo, total, totalAnterior, leitura, quantidade, cor, posicaoFaixa : Integer;
+  totalVisualBlocos, baseVisualBlocos : Integer;
   comparar, extremo, precoAlta, precoBaixa, limiteSuperior, limiteInferior : Float;
   centroBloco, meiaAlturaBloco : Float;
   faixaSuperior, faixaInferior : Float;
@@ -788,10 +798,29 @@ var
 
   vwapCalcula, vwapFonteElegivel : Boolean;
   vwapTipo, vwapLag, vwapPlot, vwapOutroPlot, vwapCor, vwapPivoSwing : Integer;
+  vwapOrigemCandidata, vwapInicioPerna, vwapFimPerna : Integer;
+  vwapExtremo, vwapPrecoExtremo : Float;
   vwapQuantidade, vwapPesoAcumulado, vwapValorAcumulado, vwapPeso : Float;
   vwapHabilitada : array[1..3] of Boolean;
   vwapNovaOrigem, vwapOrigem, vwapPlotAtivo : array[1..3] of Integer;
   vwapPesoBase, vwapValorBase : array[1..3] of Float;
+  vwapOBCalcula, vwapOBFiltraQualidade : Boolean;
+  vwapOBLimite, vwapOBPos, vwapOBLado, vwapOBFaixa, vwapOBBase, vwapOBEvento,
+    vwapOBMelhor, vwapOBRanking, vwapOBVaga : Integer;
+  vwapOBRupturaBarra, vwapOBRupturaAlvo : array[1..2] of Integer;
+  vwapOBQualificado, vwapOBSelecionado : array[0..SMCUltimoIndice] of Boolean;
+  vwapOBSlot, vwapOBNascimento, vwapOBPublicacao : array[1..LimiteFaixasPorGrupo] of Integer;
+  vwapOBBaseConfirmada, vwapOBTotalConfirmado, vwapOBQtdVisual, vwapOBOrcamento,
+    vwapOBOrigemRender, vwapOBPublicacaoRender, vwapOBDirecaoRender : Integer;
+  vwapOBPesoBaseRender, vwapOBValorBaseRender : Float;
+  vwapOBTotalSegmentos, vwapOBMaxPorCurva, vwapOBInicioVisual, vwapOBFimVisual, vwapOBPassoVisual,
+    vwapOBBarraVisual, vwapOBLagVisual, vwapOBLagAnterior, vwapOBCorVisual, vwapOBIntervaloVisual : Integer;
+  vwapOBTemPonto : Boolean;
+  vwapOBPrecoVisual, vwapOBPrecoAnterior : Float;
+  vwapOBSegmentoInicio, vwapOBSegmentoFim : array[1..VWAPOBLimiteSegmentos] of Float;
+  vwapOBSegmentoDataInicio, vwapOBSegmentoDataFim, vwapOBSegmentoHoraInicio, vwapOBSegmentoHoraFim,
+    vwapOBSegmentoCor : array[1..VWAPOBLimiteSegmentos] of Integer;
+  vwapOBSegmentoRotulo : array[1..VWAPOBLimiteSegmentos] of String;
 
   mapaCalcula, mapaORValido, mapaSemanaValida, mapaDentro : Boolean;
   mapaUltimoLado, mapaIDTotal, mapaGrupo, mapaMinuto, mapaDistanciaSessao,
@@ -818,7 +847,7 @@ var
   rotuloLQLag : Integer;
   rotuloLQMaximo, rotuloLQMinimo, rotuloLQSeparacao : Float;
 
-  qualidadeCalcula, qualidadeDentro, qualidadeATRAnteriorValido : Boolean;
+  qualidadeCalcula, qualidadeExibe, qualidadeDentro, qualidadeATRAnteriorValido : Boolean;
   qualidadeATRAnterior, qualidadeATRImpulso, qualidadeSoma, qualidadeProfundidade : Float;
   qualidadeLag, qualidadeMedida, qualidadeFaixa, qualidadeGrupo, qualidadeLado,
     qualidadeSlot, qualidadeBase, qualidadeFimFaixa, qualidadeDirecao,
@@ -926,11 +955,17 @@ begin
     telemetriaRotuloZona[POIExpirada] := "EXPIRADO";
     telemetriaRotuloZona[POIEncerrada] := "ENCERRADO";
   end;
-  qualidadeCalcula := MostrarQualidadePOI and (ModoFaixaOB = 0);
+  vwapOBFiltraQualidade := (ModoFaixaOB = 0) and MostrarVWAPOBSwingQualidade and not MostrarVWAPTodosOBSwing
+    and (MinDispVWAPOB >= 0) and (MinCorpoVWAPOB >= 0) and (MinCorpoVWAPOB <= 1)
+    and (MinRVOLVWAPOB >= 0);
+  vwapOBCalcula := (ModoFaixaOB = 0) and (MostrarVWAPTodosOBSwing or vwapOBFiltraQualidade);
+  vwapOBLimite := Round(Max(1, Min(LimiteFaixasPorGrupo, QuantidadeBlocosSwing)));
+  qualidadeExibe := MostrarQualidadePOI and (ModoFaixaOB = 0);
+  qualidadeCalcula := qualidadeExibe or vwapOBFiltraQualidade;
   // Gravar data e hora em series antes de consultar candles anteriores.
   dataCandle := Date;
   horaCandle := Time;
-  vwapCalcula := (ModoFaixaOB = 0) and (MostrarVWAPBOS or MostrarVWAPSweep or MostrarVWAPSwing);
+  vwapCalcula := (ModoFaixaOB = 0) and (MostrarVWAPBOS or MostrarVWAPSweep or MostrarVWAPSwing or vwapOBCalcula);
   if vwapCalcula then
   begin
     vwapHabilitada[1] := MostrarVWAPBOS;
@@ -945,11 +980,16 @@ begin
       vwapValorAcumulado := vwapValorAcumulado[1];
     end
     else
+    begin
       for vwapTipo := 1 to 3 do
       begin
         vwapOrigem[vwapTipo] := -1;
         vwapPlotAtivo[vwapTipo] := 2 * vwapTipo + 3;
       end;
+      if vwapOBCalcula then
+        for vwapOBPos := 1 to LimiteFaixasPorGrupo do
+          vwapOBSlot[vwapOBPos] := -1;
+    end;
     vwapQuantidade := Quantity;
     if (vwapQuantidade > 0) and (High >= Max(Open, Close)) and (Low <= Min(Open, Close)) then
     begin
@@ -1001,8 +1041,8 @@ begin
   unicornCalcula := bbVidaCalcula and integracaoValida and (MostrarUnicorn or AlertasSMC or AlertasUnicorn);
   bbUsaFVG13 := unicornCalcula or (bbUsaFiltros13 and integracaoValida and (FiltroFVG_BB > 0));
   calculaPD := ((ModoFaixaOB = 0) and MostrarZonasPD) or DebugSMC;
-  calculaOBInterno := calculaBlocosInternos or DebugSMC or (bbUsaLux and (EscalaBB <> 1)) or qualidadeCalcula;
-  calculaOBSwing := calculaBlocosSwing or DebugSMC or (bbUsaLux and (EscalaBB <> 0)) or qualidadeCalcula;
+  calculaOBInterno := calculaBlocosInternos or DebugSMC or (bbUsaLux and (EscalaBB <> 1)) or qualidadeExibe;
+  calculaOBSwing := calculaBlocosSwing or DebugSMC or (bbUsaLux and (EscalaBB <> 0)) or qualidadeCalcula or vwapOBCalcula;
   flipConfigValida := (EscalaFlip >= 0) and (EscalaFlip <= 2)
     and (ReacaoMinFlipATR >= 0) and (MaxBarrasFlip >= 0);
   idmConfigValida := (ModoIDM >= 0) and (ModoIDM <= 3) and (MinPullbackIDMATR >= 0) and (MinReacaoIDMATR >= 0)
@@ -1036,7 +1076,7 @@ begin
   flipTemFiltro := (FiltroDispFlip > 0) or (FiltroFVGFlip > 0) or (FiltroVolumeFlip > 0)
     or (FiltroIDMFlip > 0) or (FiltroSweepFlip > 0);
   flipUsaFib := (FiltroFibFlip > 0) or MostrarFibFlip or (idmUsaConfluencia and (FiltroFibIDM > 0));
-  calculaFVG := exibeFVG or DebugSMC or qualidadeCalcula;
+  calculaFVG := exibeFVG or DebugSMC or qualidadeExibe;
   flipDetectaFVG := flipCalcula and flipAvancadoValido and (FiltroFVGFlip > 0);
   poiConfigValida := (TipoZonaFlip >= 0) and (TipoZonaFlip <= 2)
     and (MaxBuscaOrigemFlip >= 1) and (MaxBaseCandlesFlip >= 1) and (BaseRangeFlipATR >= 0)
@@ -1057,7 +1097,7 @@ begin
     and (ModoConfirmacaoLQ >= 0) and (ModoConfirmacaoLQ <= 2) and (ReacaoPosCapturaATR >= 0)
     and (MaxBarrasConfirmacaoLQ >= 1);
   lqPublico := lqConfigValida and (HabilitarCapturasLiquidez or lqInternoNecessario or integracaoIDM
-    or (vwapCalcula and MostrarVWAPSweep));
+    or (vwapCalcula and MostrarVWAPSweep) or vwapOBFiltraQualidade);
   lqPrivadoBB := lqConfigValida and bbPrecisaLQ and ((not lqPublico) or (not FonteSwingInterno) or (not FonteSwingExterno));
   lqCalcula := lqPublico or lqPrivadoBB;
   lqUltimoLado := 2;
@@ -1890,6 +1930,11 @@ begin
       totalAnterior := 0;
       if (CurrentBar > 0) and (carimbosBlocos[quadroAnterior] = CurrentBar) then
         totalAnterior := quantidadesBlocos[listaAnterior];
+      if (grupo = 1) and MostrarVWAPTodosOBSwing and (ModoFaixaOB = 0) then
+      begin
+        vwapOBBaseConfirmada := baseAnterior;
+        vwapOBTotalConfirmado := totalAnterior;
+      end;
 
       // O Pine limita a lista antes de verificar a mitigacao da barra.
       descarte := totalAnterior - CapacidadeBlocos;
@@ -2017,6 +2062,13 @@ begin
       if (ModoFaixaOB = 0) and LastBarOnChart
         and (((grupo = 0) and calculaBlocosInternos) or ((grupo = 1) and calculaBlocosSwing)) then
       begin
+        baseVisualBlocos := baseAtual;
+        totalVisualBlocos := total;
+        if (grupo = 1) and MostrarVWAPTodosOBSwing then
+        begin
+          baseVisualBlocos := vwapOBBaseConfirmada;
+          totalVisualBlocos := vwapOBTotalConfirmado;
+        end;
         quantidade := QuantidadeBlocosInternos;
         if grupo = 1 then
           quantidade := QuantidadeBlocosSwing;
@@ -2024,20 +2076,20 @@ begin
           quantidade := 1;
         if quantidade > LimiteFaixasPorGrupo then
           quantidade := LimiteFaixasPorGrupo;
-        if quantidade > total then
-          quantidade := total;
+        if quantidade > totalVisualBlocos then
+          quantidade := totalVisualBlocos;
 
         if quantidade > 0 then
-          for leitura := total downto total - quantidade + 1 do
+          for leitura := totalVisualBlocos downto totalVisualBlocos - quantidade + 1 do
           begin
-            indiceAtual := baseAtual + leitura;
+            indiceAtual := baseVisualBlocos + leitura;
             cor := RGB(49, 121, 245);
             if direcoes[indiceAtual] = -1 then
               cor := RGB(247, 86, 100);
 
             limiteSuperior := superioresBlocos[indiceAtual];
             limiteInferior := inferioresBlocos[indiceAtual];
-            posicaoFaixa := grupo * LimiteFaixasPorGrupo + total - leitura + 1;
+            posicaoFaixa := grupo * LimiteFaixasPorGrupo + totalVisualBlocos - leitura + 1;
             centrosVisuais[posicaoFaixa] := (limiteSuperior + limiteInferior) / 2;
             alturasVisuais[posicaoFaixa] := Abs(limiteSuperior - limiteInferior) / 2;
             origensVisuais[posicaoFaixa] := datasBlocos[indiceAtual];
@@ -2050,14 +2102,14 @@ begin
                 rotulosVisuais[posicaoFaixa] := "OB interno "
               else
                 rotulosVisuais[posicaoFaixa] := "OB swing ";
-              rotulosVisuais[posicaoFaixa] := rotulosVisuais[posicaoFaixa] + FloatToString(total - leitura + 1, 0);
+              rotulosVisuais[posicaoFaixa] := rotulosVisuais[posicaoFaixa] + FloatToString(totalVisualBlocos - leitura + 1, 0);
             end
-            else if leitura = total then
+            else if (leitura = totalVisualBlocos) or ((grupo = 1) and MostrarVWAPTodosOBSwing) then
             begin
               if grupo = 0 then
                 rotulosVisuais[posicaoFaixa] := "OB I1"
               else
-                rotulosVisuais[posicaoFaixa] := "OB S1";
+                rotulosVisuais[posicaoFaixa] := "OB S" + FloatToString(totalVisualBlocos - leitura + 1, 0);
             end;
           end
         else if grupo = 1 then
@@ -2667,6 +2719,9 @@ begin
       if vwapCalcula then
         for vwapTipo := 1 to 3 do
           vwapNovaOrigem[vwapTipo] := -1;
+      if vwapOBFiltraQualidade then
+        for vwapOBLado := 1 to 2 do
+          vwapOBRupturaBarra[vwapOBLado] := -1;
       smcPrimeiro := smcQuadro * SMCLote;
       smcUltimo := smcPrimeiro + smcLotes[smcQuadro] - 1;
       smcDataConfirmada := dataCandle[1];
@@ -3494,6 +3549,11 @@ begin
           // Uma ruptura causal usa somente contexto disponivel antes da barra.
           if smcResultado = SMCQualificado then
           begin
+            if vwapOBFiltraQualidade and (smcEscala = 1) then
+            begin
+              vwapOBRupturaBarra[smcLado - 2] := smcEventoNascimento[smcQuebra];
+              vwapOBRupturaAlvo[smcLado - 2] := smcEventoOrigem[smcQuebra];
+            end;
             if qualidadeCalcula then
             begin
               qualidadeRupturaOrigem[smcLado] := smcEventoNascimento[smcQuebra];
@@ -3504,7 +3564,38 @@ begin
             end;
             if vwapCalcula and MostrarVWAPBOS and (smcEscala = 1)
               and (smcEventoBrutoLo[smcQuebra] <> -smcDirecao) then
-              vwapNovaOrigem[1] := Max(vwapNovaOrigem[1], smcEventoNascimento[smcQuebra]);
+            begin
+              vwapOrigemCandidata := smcEventoNascimento[smcQuebra];
+              if ModoAncoraVWAPBOS = 1 then
+              begin
+                vwapInicioPerna := CurrentBar - smcEventoOrigem[smcQuebra] - 1;
+                vwapFimPerna := CurrentBar - smcEventoNascimento[smcQuebra];
+                vwapOrigemCandidata := -1;
+                if (smcEventoOrigem[smcQuebra] >= 0) and (vwapInicioPerna >= vwapFimPerna)
+                  and (vwapFimPerna >= 1) and (smcBarrasValidas >= vwapInicioPerna) then
+                begin
+                  // A janela termina no primeiro cruzamento, mesmo com qualificacao tardia.
+                  vwapOrigemCandidata := CurrentBar - vwapInicioPerna;
+                  if smcDirecao = 1 then
+                    vwapExtremo := -Low[vwapInicioPerna]
+                  else
+                    vwapExtremo := High[vwapInicioPerna];
+                  for vwapLag := vwapInicioPerna - 1 downto vwapFimPerna do
+                  begin
+                    if smcDirecao = 1 then
+                      vwapPrecoExtremo := -Low[vwapLag]
+                    else
+                      vwapPrecoExtremo := High[vwapLag];
+                    if vwapPrecoExtremo > vwapExtremo then
+                    begin
+                      vwapExtremo := vwapPrecoExtremo;
+                      vwapOrigemCandidata := CurrentBar - vwapLag;
+                    end;
+                  end;
+                end;
+              end;
+              vwapNovaOrigem[1] := Max(vwapNovaOrigem[1], vwapOrigemCandidata);
+            end;
             if bbCalcula then
             begin
               bbFatoRuptura[smcLado] := smcEventoNascimento[smcQuebra] + 1;
@@ -4077,7 +4168,10 @@ begin
               smcEventoATR[smcDestino] := smcEventoATR[smcIndice];
               smcEventoATRValido[smcDestino] := smcEventoATRValido[smcIndice];
               smcEventoDadosValidos[smcDestino] := smcEventoDadosValidos[smcIndice];
-              if qualidadeCalcula and (smcFaixa >= 9) and (smcFaixa <= 14) then
+              if vwapOBFiltraQualidade and ((smcFaixa = 11) or (smcFaixa = 12)) then
+                vwapOBQualificado[smcDestino] := False;
+              if qualidadeCalcula and (smcFaixa >= 9) and (smcFaixa <= 14)
+                and (qualidadeExibe or ((smcFaixa = 11) or (smcFaixa = 12))) then
               begin
                 qualidadeAtivacao[smcDestino] := -1;
                 if (smcEventoEstado[smcIndice] = SMCAtivo) and smcEventoDadosValidos[smcIndice] then
@@ -7441,6 +7535,82 @@ begin
             end;
         end;
       end;
+      if vwapOBFiltraQualidade then
+      begin
+        // Uma qualificacao tardia pode promover um OB ainda ativo do mesmo rompimento.
+        for vwapOBLado := 1 to 2 do
+        begin
+          vwapOBFaixa := 10 + vwapOBLado;
+          vwapOBBase := SMCBaseHistorico + (vwapOBFaixa - 1) * SMCCapacidade;
+          for vwapOBEvento := vwapOBBase to vwapOBBase + smcUsados[vwapOBFaixa] - 1 do
+          begin
+            vwapOBSelecionado[vwapOBEvento] := False;
+            if vwapOBFiltraQualidade and (smcEventoEstado[vwapOBEvento] = SMCAtivo)
+              and (qualidadeAtivacao[vwapOBEvento] = smcEventoNascimento[vwapOBEvento])
+              and (vwapOBRupturaBarra[vwapOBLado] = smcEventoNascimento[vwapOBEvento])
+              and (vwapOBRupturaAlvo[vwapOBLado] = smcEventoRef[vwapOBEvento])
+              and (qualidadeDisp[vwapOBEvento] >= MinDispVWAPOB)
+              and (qualidadeCorpo[vwapOBEvento] >= MinCorpoVWAPOB)
+              and ((qualidadeVolume[vwapOBEvento] >= MinRVOLVWAPOB) or (qualidadeContexto[vwapOBEvento] > 0)) then
+              vwapOBQualificado[vwapOBEvento] := True;
+          end;
+        end;
+
+        // Selecionar os OBs ativos mais recentes que atendam ao modo escolhido.
+        for vwapOBRanking := 1 to vwapOBLimite do
+        begin
+          vwapOBMelhor := -1;
+          for vwapOBFaixa := 11 to 12 do
+          begin
+            vwapOBBase := SMCBaseHistorico + (vwapOBFaixa - 1) * SMCCapacidade;
+            for vwapOBEvento := vwapOBBase to vwapOBBase + smcUsados[vwapOBFaixa] - 1 do
+              if vwapOBQualificado[vwapOBEvento] and (smcEventoEstado[vwapOBEvento] = SMCAtivo)
+                and (smcEventoOrigem[vwapOBEvento] >= 0)
+                and (smcEventoOrigem[vwapOBEvento] < smcEventoNascimento[vwapOBEvento])
+                and not vwapOBSelecionado[vwapOBEvento] then
+              begin
+                if vwapOBMelhor < 0 then
+                  vwapOBMelhor := vwapOBEvento
+                else if smcEventoNascimento[vwapOBEvento] > smcEventoNascimento[vwapOBMelhor] then
+                  vwapOBMelhor := vwapOBEvento;
+              end;
+          end;
+          if vwapOBMelhor >= 0 then
+            vwapOBSelecionado[vwapOBMelhor] := True;
+        end;
+
+        // Manter a mesma identidade enquanto a zona continuar selecionada.
+        for vwapOBPos := 1 to vwapOBLimite do
+        begin
+          vwapOBEvento := vwapOBSlot[vwapOBPos];
+          if vwapOBEvento >= 0 then
+          begin
+            if vwapOBSelecionado[vwapOBEvento]
+              and (vwapOBNascimento[vwapOBPos] = smcEventoNascimento[vwapOBEvento]) then
+              vwapOBSelecionado[vwapOBEvento] := False
+            else
+              vwapOBSlot[vwapOBPos] := -1;
+          end;
+        end;
+        for vwapOBFaixa := 11 to 12 do
+        begin
+          vwapOBBase := SMCBaseHistorico + (vwapOBFaixa - 1) * SMCCapacidade;
+          for vwapOBEvento := vwapOBBase to vwapOBBase + smcUsados[vwapOBFaixa] - 1 do
+            if vwapOBSelecionado[vwapOBEvento] then
+            begin
+              vwapOBVaga := -1;
+              for vwapOBPos := 1 to vwapOBLimite do
+                if (vwapOBVaga < 0) and (vwapOBSlot[vwapOBPos] < 0) then
+                  vwapOBVaga := vwapOBPos;
+              if vwapOBVaga >= 0 then
+              begin
+                vwapOBSlot[vwapOBVaga] := vwapOBEvento;
+                vwapOBNascimento[vwapOBVaga] := smcEventoNascimento[vwapOBEvento];
+                vwapOBPublicacao[vwapOBVaga] := CurrentBar;
+              end;
+            end;
+        end;
+      end;
       if vwapCalcula then
         for vwapTipo := 1 to 3 do
           if vwapNovaOrigem[vwapTipo] > vwapOrigem[vwapTipo] then
@@ -7497,6 +7667,1304 @@ begin
         else
           NoPlot(vwapPlot);
       end;
+
+  // VWAPs de OB sao objetos das zonas atualmente ativas, sem deixar plots historicos.
+  // Cada chamada LineSegment precisa de uma posicao fixa no Profit.
+  if vwapOBCalcula and LastBarOnChart then
+  begin
+    vwapOBTotalSegmentos := 0;
+    vwapOBQtdVisual := 0;
+    if MostrarVWAPTodosOBSwing then
+      vwapOBQtdVisual := Round(Min(vwapOBLimite, vwapOBTotalConfirmado));
+    vwapOBOrcamento := Round(Max(vwapOBLimite, Min(VWAPOBLimiteSegmentos, MaxSegmentosVWAPOB)));
+    vwapOBMaxPorCurva := Round((vwapOBOrcamento - Mod(vwapOBOrcamento, vwapOBLimite)) / vwapOBLimite);
+    for vwapOBPos := 1 to vwapOBLimite do
+    begin
+      vwapOBEvento := -1;
+      if MostrarVWAPTodosOBSwing then
+      begin
+        if vwapOBPos <= vwapOBQtdVisual then
+        begin
+          // A mesma lista e ordem usadas no desenho das caixas de Swing confirmadas.
+          vwapOBEvento := vwapOBBaseConfirmada + vwapOBTotalConfirmado - vwapOBPos + 1;
+          vwapOBOrigemRender := smcOrigemOB[vwapOBEvento];
+          vwapOBPublicacaoRender := criacoesBlocos[vwapOBEvento] + 1;
+          vwapOBDirecaoRender := direcoes[vwapOBEvento];
+        end;
+      end
+      else
+      begin
+        vwapOBEvento := vwapOBSlot[vwapOBPos];
+        if vwapOBEvento >= 0 then
+        begin
+          vwapOBOrigemRender := smcEventoOrigem[vwapOBEvento];
+          vwapOBPublicacaoRender := vwapOBPublicacao[vwapOBPos];
+          vwapOBDirecaoRender := 1;
+          if smcEventoFaixa[vwapOBEvento] = 12 then
+            vwapOBDirecaoRender := -1;
+        end;
+      end;
+      if vwapOBEvento >= 0 then
+      begin
+        vwapOBPesoBaseRender := 0;
+        vwapOBValorBaseRender := 0;
+        if vwapOBOrigemRender > 0 then
+        begin
+          vwapLag := CurrentBar - vwapOBOrigemRender + 1;
+          vwapOBPesoBaseRender := vwapPesoAcumulado[vwapLag];
+          vwapOBValorBaseRender := vwapValorAcumulado[vwapLag];
+        end;
+        vwapOBInicioVisual := vwapOBOrigemRender;
+        if not DesenharVWAPOBDesdeOrigem then
+          vwapOBInicioVisual := vwapOBPublicacaoRender;
+        vwapOBFimVisual := CurrentBar;
+        vwapOBIntervaloVisual := vwapOBFimVisual - vwapOBInicioVisual;
+        vwapOBPassoVisual := 1;
+        // Amostrar a partir da origem. Dobrar o passo preserva uma submalha dos pontos anteriores.
+        while vwapOBIntervaloVisual > vwapOBMaxPorCurva * vwapOBPassoVisual do
+          vwapOBPassoVisual := 2 * vwapOBPassoVisual;
+        vwapOBCorVisual := RGB(0, 128, 0);
+        if vwapOBDirecaoRender = -1 then
+          vwapOBCorVisual := RGB(255, 0, 0);
+        vwapOBTemPonto := False;
+        vwapOBBarraVisual := vwapOBInicioVisual;
+        while vwapOBBarraVisual <= vwapOBFimVisual do
+        begin
+          vwapOBLagVisual := CurrentBar - vwapOBBarraVisual;
+          vwapPeso := vwapPesoAcumulado[vwapOBLagVisual] - vwapOBPesoBaseRender;
+          if vwapPeso > 0 then
+          begin
+            vwapOBPrecoVisual := (vwapValorAcumulado[vwapOBLagVisual] - vwapOBValorBaseRender) / vwapPeso;
+            if vwapOBTemPonto and (vwapOBTotalSegmentos < vwapOBOrcamento) then
+            begin
+              vwapOBTotalSegmentos := vwapOBTotalSegmentos + 1;
+              vwapOBSegmentoInicio[vwapOBTotalSegmentos] := vwapOBPrecoAnterior;
+              vwapOBSegmentoFim[vwapOBTotalSegmentos] := vwapOBPrecoVisual;
+              vwapOBSegmentoDataInicio[vwapOBTotalSegmentos] := dataCandle[vwapOBLagAnterior];
+              vwapOBSegmentoDataFim[vwapOBTotalSegmentos] := dataCandle[vwapOBLagVisual];
+              vwapOBSegmentoHoraInicio[vwapOBTotalSegmentos] := horaCandle[vwapOBLagAnterior];
+              vwapOBSegmentoHoraFim[vwapOBTotalSegmentos] := horaCandle[vwapOBLagVisual];
+              vwapOBSegmentoCor[vwapOBTotalSegmentos] := vwapOBCorVisual;
+              vwapOBSegmentoRotulo[vwapOBTotalSegmentos] := "";
+              if MostrarVWAPTodosOBSwing and (vwapOBBarraVisual = vwapOBFimVisual) then
+                vwapOBSegmentoRotulo[vwapOBTotalSegmentos] := "VWAP S" + FloatToString(vwapOBPos, 0);
+            end;
+            vwapOBTemPonto := True;
+            vwapOBPrecoAnterior := vwapOBPrecoVisual;
+            vwapOBLagAnterior := vwapOBLagVisual;
+            if vwapOBBarraVisual < vwapOBFimVisual then
+              vwapOBBarraVisual := Round(Min(vwapOBFimVisual, vwapOBBarraVisual + vwapOBPassoVisual))
+            else
+              vwapOBBarraVisual := vwapOBFimVisual + 1;
+          end
+          else
+            vwapOBBarraVisual := vwapOBBarraVisual + 1;
+        end;
+      end;
+    end;
+
+    // Chamadas independentes: o renderizador conserva somente a ultima chamada de um laco.
+    if vwapOBTotalSegmentos >= 1 then
+      LineSegment(vwapOBSegmentoInicio[1], vwapOBSegmentoFim[1], vwapOBSegmentoDataInicio[1], vwapOBSegmentoDataFim[1],
+        False, vwapOBSegmentoRotulo[1], vwapOBSegmentoCor[1], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[1], vwapOBSegmentoHoraFim[1]);
+    if vwapOBTotalSegmentos >= 2 then
+      LineSegment(vwapOBSegmentoInicio[2], vwapOBSegmentoFim[2], vwapOBSegmentoDataInicio[2], vwapOBSegmentoDataFim[2],
+        False, vwapOBSegmentoRotulo[2], vwapOBSegmentoCor[2], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[2], vwapOBSegmentoHoraFim[2]);
+    if vwapOBTotalSegmentos >= 3 then
+      LineSegment(vwapOBSegmentoInicio[3], vwapOBSegmentoFim[3], vwapOBSegmentoDataInicio[3], vwapOBSegmentoDataFim[3],
+        False, vwapOBSegmentoRotulo[3], vwapOBSegmentoCor[3], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[3], vwapOBSegmentoHoraFim[3]);
+    if vwapOBTotalSegmentos >= 4 then
+      LineSegment(vwapOBSegmentoInicio[4], vwapOBSegmentoFim[4], vwapOBSegmentoDataInicio[4], vwapOBSegmentoDataFim[4],
+        False, vwapOBSegmentoRotulo[4], vwapOBSegmentoCor[4], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[4], vwapOBSegmentoHoraFim[4]);
+    if vwapOBTotalSegmentos >= 5 then
+      LineSegment(vwapOBSegmentoInicio[5], vwapOBSegmentoFim[5], vwapOBSegmentoDataInicio[5], vwapOBSegmentoDataFim[5],
+        False, vwapOBSegmentoRotulo[5], vwapOBSegmentoCor[5], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[5], vwapOBSegmentoHoraFim[5]);
+    if vwapOBTotalSegmentos >= 6 then
+      LineSegment(vwapOBSegmentoInicio[6], vwapOBSegmentoFim[6], vwapOBSegmentoDataInicio[6], vwapOBSegmentoDataFim[6],
+        False, vwapOBSegmentoRotulo[6], vwapOBSegmentoCor[6], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[6], vwapOBSegmentoHoraFim[6]);
+    if vwapOBTotalSegmentos >= 7 then
+      LineSegment(vwapOBSegmentoInicio[7], vwapOBSegmentoFim[7], vwapOBSegmentoDataInicio[7], vwapOBSegmentoDataFim[7],
+        False, vwapOBSegmentoRotulo[7], vwapOBSegmentoCor[7], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[7], vwapOBSegmentoHoraFim[7]);
+    if vwapOBTotalSegmentos >= 8 then
+      LineSegment(vwapOBSegmentoInicio[8], vwapOBSegmentoFim[8], vwapOBSegmentoDataInicio[8], vwapOBSegmentoDataFim[8],
+        False, vwapOBSegmentoRotulo[8], vwapOBSegmentoCor[8], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[8], vwapOBSegmentoHoraFim[8]);
+    if vwapOBTotalSegmentos >= 9 then
+      LineSegment(vwapOBSegmentoInicio[9], vwapOBSegmentoFim[9], vwapOBSegmentoDataInicio[9], vwapOBSegmentoDataFim[9],
+        False, vwapOBSegmentoRotulo[9], vwapOBSegmentoCor[9], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[9], vwapOBSegmentoHoraFim[9]);
+    if vwapOBTotalSegmentos >= 10 then
+      LineSegment(vwapOBSegmentoInicio[10], vwapOBSegmentoFim[10], vwapOBSegmentoDataInicio[10], vwapOBSegmentoDataFim[10],
+        False, vwapOBSegmentoRotulo[10], vwapOBSegmentoCor[10], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[10], vwapOBSegmentoHoraFim[10]);
+    if vwapOBTotalSegmentos >= 11 then
+      LineSegment(vwapOBSegmentoInicio[11], vwapOBSegmentoFim[11], vwapOBSegmentoDataInicio[11], vwapOBSegmentoDataFim[11],
+        False, vwapOBSegmentoRotulo[11], vwapOBSegmentoCor[11], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[11], vwapOBSegmentoHoraFim[11]);
+    if vwapOBTotalSegmentos >= 12 then
+      LineSegment(vwapOBSegmentoInicio[12], vwapOBSegmentoFim[12], vwapOBSegmentoDataInicio[12], vwapOBSegmentoDataFim[12],
+        False, vwapOBSegmentoRotulo[12], vwapOBSegmentoCor[12], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[12], vwapOBSegmentoHoraFim[12]);
+    if vwapOBTotalSegmentos >= 13 then
+      LineSegment(vwapOBSegmentoInicio[13], vwapOBSegmentoFim[13], vwapOBSegmentoDataInicio[13], vwapOBSegmentoDataFim[13],
+        False, vwapOBSegmentoRotulo[13], vwapOBSegmentoCor[13], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[13], vwapOBSegmentoHoraFim[13]);
+    if vwapOBTotalSegmentos >= 14 then
+      LineSegment(vwapOBSegmentoInicio[14], vwapOBSegmentoFim[14], vwapOBSegmentoDataInicio[14], vwapOBSegmentoDataFim[14],
+        False, vwapOBSegmentoRotulo[14], vwapOBSegmentoCor[14], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[14], vwapOBSegmentoHoraFim[14]);
+    if vwapOBTotalSegmentos >= 15 then
+      LineSegment(vwapOBSegmentoInicio[15], vwapOBSegmentoFim[15], vwapOBSegmentoDataInicio[15], vwapOBSegmentoDataFim[15],
+        False, vwapOBSegmentoRotulo[15], vwapOBSegmentoCor[15], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[15], vwapOBSegmentoHoraFim[15]);
+    if vwapOBTotalSegmentos >= 16 then
+      LineSegment(vwapOBSegmentoInicio[16], vwapOBSegmentoFim[16], vwapOBSegmentoDataInicio[16], vwapOBSegmentoDataFim[16],
+        False, vwapOBSegmentoRotulo[16], vwapOBSegmentoCor[16], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[16], vwapOBSegmentoHoraFim[16]);
+    if vwapOBTotalSegmentos >= 17 then
+      LineSegment(vwapOBSegmentoInicio[17], vwapOBSegmentoFim[17], vwapOBSegmentoDataInicio[17], vwapOBSegmentoDataFim[17],
+        False, vwapOBSegmentoRotulo[17], vwapOBSegmentoCor[17], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[17], vwapOBSegmentoHoraFim[17]);
+    if vwapOBTotalSegmentos >= 18 then
+      LineSegment(vwapOBSegmentoInicio[18], vwapOBSegmentoFim[18], vwapOBSegmentoDataInicio[18], vwapOBSegmentoDataFim[18],
+        False, vwapOBSegmentoRotulo[18], vwapOBSegmentoCor[18], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[18], vwapOBSegmentoHoraFim[18]);
+    if vwapOBTotalSegmentos >= 19 then
+      LineSegment(vwapOBSegmentoInicio[19], vwapOBSegmentoFim[19], vwapOBSegmentoDataInicio[19], vwapOBSegmentoDataFim[19],
+        False, vwapOBSegmentoRotulo[19], vwapOBSegmentoCor[19], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[19], vwapOBSegmentoHoraFim[19]);
+    if vwapOBTotalSegmentos >= 20 then
+      LineSegment(vwapOBSegmentoInicio[20], vwapOBSegmentoFim[20], vwapOBSegmentoDataInicio[20], vwapOBSegmentoDataFim[20],
+        False, vwapOBSegmentoRotulo[20], vwapOBSegmentoCor[20], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[20], vwapOBSegmentoHoraFim[20]);
+    if vwapOBTotalSegmentos >= 21 then
+      LineSegment(vwapOBSegmentoInicio[21], vwapOBSegmentoFim[21], vwapOBSegmentoDataInicio[21], vwapOBSegmentoDataFim[21],
+        False, vwapOBSegmentoRotulo[21], vwapOBSegmentoCor[21], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[21], vwapOBSegmentoHoraFim[21]);
+    if vwapOBTotalSegmentos >= 22 then
+      LineSegment(vwapOBSegmentoInicio[22], vwapOBSegmentoFim[22], vwapOBSegmentoDataInicio[22], vwapOBSegmentoDataFim[22],
+        False, vwapOBSegmentoRotulo[22], vwapOBSegmentoCor[22], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[22], vwapOBSegmentoHoraFim[22]);
+    if vwapOBTotalSegmentos >= 23 then
+      LineSegment(vwapOBSegmentoInicio[23], vwapOBSegmentoFim[23], vwapOBSegmentoDataInicio[23], vwapOBSegmentoDataFim[23],
+        False, vwapOBSegmentoRotulo[23], vwapOBSegmentoCor[23], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[23], vwapOBSegmentoHoraFim[23]);
+    if vwapOBTotalSegmentos >= 24 then
+      LineSegment(vwapOBSegmentoInicio[24], vwapOBSegmentoFim[24], vwapOBSegmentoDataInicio[24], vwapOBSegmentoDataFim[24],
+        False, vwapOBSegmentoRotulo[24], vwapOBSegmentoCor[24], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[24], vwapOBSegmentoHoraFim[24]);
+    if vwapOBTotalSegmentos >= 25 then
+      LineSegment(vwapOBSegmentoInicio[25], vwapOBSegmentoFim[25], vwapOBSegmentoDataInicio[25], vwapOBSegmentoDataFim[25],
+        False, vwapOBSegmentoRotulo[25], vwapOBSegmentoCor[25], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[25], vwapOBSegmentoHoraFim[25]);
+    if vwapOBTotalSegmentos >= 26 then
+      LineSegment(vwapOBSegmentoInicio[26], vwapOBSegmentoFim[26], vwapOBSegmentoDataInicio[26], vwapOBSegmentoDataFim[26],
+        False, vwapOBSegmentoRotulo[26], vwapOBSegmentoCor[26], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[26], vwapOBSegmentoHoraFim[26]);
+    if vwapOBTotalSegmentos >= 27 then
+      LineSegment(vwapOBSegmentoInicio[27], vwapOBSegmentoFim[27], vwapOBSegmentoDataInicio[27], vwapOBSegmentoDataFim[27],
+        False, vwapOBSegmentoRotulo[27], vwapOBSegmentoCor[27], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[27], vwapOBSegmentoHoraFim[27]);
+    if vwapOBTotalSegmentos >= 28 then
+      LineSegment(vwapOBSegmentoInicio[28], vwapOBSegmentoFim[28], vwapOBSegmentoDataInicio[28], vwapOBSegmentoDataFim[28],
+        False, vwapOBSegmentoRotulo[28], vwapOBSegmentoCor[28], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[28], vwapOBSegmentoHoraFim[28]);
+    if vwapOBTotalSegmentos >= 29 then
+      LineSegment(vwapOBSegmentoInicio[29], vwapOBSegmentoFim[29], vwapOBSegmentoDataInicio[29], vwapOBSegmentoDataFim[29],
+        False, vwapOBSegmentoRotulo[29], vwapOBSegmentoCor[29], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[29], vwapOBSegmentoHoraFim[29]);
+    if vwapOBTotalSegmentos >= 30 then
+      LineSegment(vwapOBSegmentoInicio[30], vwapOBSegmentoFim[30], vwapOBSegmentoDataInicio[30], vwapOBSegmentoDataFim[30],
+        False, vwapOBSegmentoRotulo[30], vwapOBSegmentoCor[30], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[30], vwapOBSegmentoHoraFim[30]);
+    if vwapOBTotalSegmentos >= 31 then
+      LineSegment(vwapOBSegmentoInicio[31], vwapOBSegmentoFim[31], vwapOBSegmentoDataInicio[31], vwapOBSegmentoDataFim[31],
+        False, vwapOBSegmentoRotulo[31], vwapOBSegmentoCor[31], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[31], vwapOBSegmentoHoraFim[31]);
+    if vwapOBTotalSegmentos >= 32 then
+      LineSegment(vwapOBSegmentoInicio[32], vwapOBSegmentoFim[32], vwapOBSegmentoDataInicio[32], vwapOBSegmentoDataFim[32],
+        False, vwapOBSegmentoRotulo[32], vwapOBSegmentoCor[32], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[32], vwapOBSegmentoHoraFim[32]);
+    if vwapOBTotalSegmentos >= 33 then
+      LineSegment(vwapOBSegmentoInicio[33], vwapOBSegmentoFim[33], vwapOBSegmentoDataInicio[33], vwapOBSegmentoDataFim[33],
+        False, vwapOBSegmentoRotulo[33], vwapOBSegmentoCor[33], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[33], vwapOBSegmentoHoraFim[33]);
+    if vwapOBTotalSegmentos >= 34 then
+      LineSegment(vwapOBSegmentoInicio[34], vwapOBSegmentoFim[34], vwapOBSegmentoDataInicio[34], vwapOBSegmentoDataFim[34],
+        False, vwapOBSegmentoRotulo[34], vwapOBSegmentoCor[34], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[34], vwapOBSegmentoHoraFim[34]);
+    if vwapOBTotalSegmentos >= 35 then
+      LineSegment(vwapOBSegmentoInicio[35], vwapOBSegmentoFim[35], vwapOBSegmentoDataInicio[35], vwapOBSegmentoDataFim[35],
+        False, vwapOBSegmentoRotulo[35], vwapOBSegmentoCor[35], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[35], vwapOBSegmentoHoraFim[35]);
+    if vwapOBTotalSegmentos >= 36 then
+      LineSegment(vwapOBSegmentoInicio[36], vwapOBSegmentoFim[36], vwapOBSegmentoDataInicio[36], vwapOBSegmentoDataFim[36],
+        False, vwapOBSegmentoRotulo[36], vwapOBSegmentoCor[36], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[36], vwapOBSegmentoHoraFim[36]);
+    if vwapOBTotalSegmentos >= 37 then
+      LineSegment(vwapOBSegmentoInicio[37], vwapOBSegmentoFim[37], vwapOBSegmentoDataInicio[37], vwapOBSegmentoDataFim[37],
+        False, vwapOBSegmentoRotulo[37], vwapOBSegmentoCor[37], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[37], vwapOBSegmentoHoraFim[37]);
+    if vwapOBTotalSegmentos >= 38 then
+      LineSegment(vwapOBSegmentoInicio[38], vwapOBSegmentoFim[38], vwapOBSegmentoDataInicio[38], vwapOBSegmentoDataFim[38],
+        False, vwapOBSegmentoRotulo[38], vwapOBSegmentoCor[38], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[38], vwapOBSegmentoHoraFim[38]);
+    if vwapOBTotalSegmentos >= 39 then
+      LineSegment(vwapOBSegmentoInicio[39], vwapOBSegmentoFim[39], vwapOBSegmentoDataInicio[39], vwapOBSegmentoDataFim[39],
+        False, vwapOBSegmentoRotulo[39], vwapOBSegmentoCor[39], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[39], vwapOBSegmentoHoraFim[39]);
+    if vwapOBTotalSegmentos >= 40 then
+      LineSegment(vwapOBSegmentoInicio[40], vwapOBSegmentoFim[40], vwapOBSegmentoDataInicio[40], vwapOBSegmentoDataFim[40],
+        False, vwapOBSegmentoRotulo[40], vwapOBSegmentoCor[40], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[40], vwapOBSegmentoHoraFim[40]);
+    if vwapOBTotalSegmentos >= 41 then
+      LineSegment(vwapOBSegmentoInicio[41], vwapOBSegmentoFim[41], vwapOBSegmentoDataInicio[41], vwapOBSegmentoDataFim[41],
+        False, vwapOBSegmentoRotulo[41], vwapOBSegmentoCor[41], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[41], vwapOBSegmentoHoraFim[41]);
+    if vwapOBTotalSegmentos >= 42 then
+      LineSegment(vwapOBSegmentoInicio[42], vwapOBSegmentoFim[42], vwapOBSegmentoDataInicio[42], vwapOBSegmentoDataFim[42],
+        False, vwapOBSegmentoRotulo[42], vwapOBSegmentoCor[42], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[42], vwapOBSegmentoHoraFim[42]);
+    if vwapOBTotalSegmentos >= 43 then
+      LineSegment(vwapOBSegmentoInicio[43], vwapOBSegmentoFim[43], vwapOBSegmentoDataInicio[43], vwapOBSegmentoDataFim[43],
+        False, vwapOBSegmentoRotulo[43], vwapOBSegmentoCor[43], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[43], vwapOBSegmentoHoraFim[43]);
+    if vwapOBTotalSegmentos >= 44 then
+      LineSegment(vwapOBSegmentoInicio[44], vwapOBSegmentoFim[44], vwapOBSegmentoDataInicio[44], vwapOBSegmentoDataFim[44],
+        False, vwapOBSegmentoRotulo[44], vwapOBSegmentoCor[44], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[44], vwapOBSegmentoHoraFim[44]);
+    if vwapOBTotalSegmentos >= 45 then
+      LineSegment(vwapOBSegmentoInicio[45], vwapOBSegmentoFim[45], vwapOBSegmentoDataInicio[45], vwapOBSegmentoDataFim[45],
+        False, vwapOBSegmentoRotulo[45], vwapOBSegmentoCor[45], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[45], vwapOBSegmentoHoraFim[45]);
+    if vwapOBTotalSegmentos >= 46 then
+      LineSegment(vwapOBSegmentoInicio[46], vwapOBSegmentoFim[46], vwapOBSegmentoDataInicio[46], vwapOBSegmentoDataFim[46],
+        False, vwapOBSegmentoRotulo[46], vwapOBSegmentoCor[46], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[46], vwapOBSegmentoHoraFim[46]);
+    if vwapOBTotalSegmentos >= 47 then
+      LineSegment(vwapOBSegmentoInicio[47], vwapOBSegmentoFim[47], vwapOBSegmentoDataInicio[47], vwapOBSegmentoDataFim[47],
+        False, vwapOBSegmentoRotulo[47], vwapOBSegmentoCor[47], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[47], vwapOBSegmentoHoraFim[47]);
+    if vwapOBTotalSegmentos >= 48 then
+      LineSegment(vwapOBSegmentoInicio[48], vwapOBSegmentoFim[48], vwapOBSegmentoDataInicio[48], vwapOBSegmentoDataFim[48],
+        False, vwapOBSegmentoRotulo[48], vwapOBSegmentoCor[48], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[48], vwapOBSegmentoHoraFim[48]);
+    if vwapOBTotalSegmentos >= 49 then
+      LineSegment(vwapOBSegmentoInicio[49], vwapOBSegmentoFim[49], vwapOBSegmentoDataInicio[49], vwapOBSegmentoDataFim[49],
+        False, vwapOBSegmentoRotulo[49], vwapOBSegmentoCor[49], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[49], vwapOBSegmentoHoraFim[49]);
+    if vwapOBTotalSegmentos >= 50 then
+      LineSegment(vwapOBSegmentoInicio[50], vwapOBSegmentoFim[50], vwapOBSegmentoDataInicio[50], vwapOBSegmentoDataFim[50],
+        False, vwapOBSegmentoRotulo[50], vwapOBSegmentoCor[50], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[50], vwapOBSegmentoHoraFim[50]);
+    if vwapOBTotalSegmentos >= 51 then
+      LineSegment(vwapOBSegmentoInicio[51], vwapOBSegmentoFim[51], vwapOBSegmentoDataInicio[51], vwapOBSegmentoDataFim[51],
+        False, vwapOBSegmentoRotulo[51], vwapOBSegmentoCor[51], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[51], vwapOBSegmentoHoraFim[51]);
+    if vwapOBTotalSegmentos >= 52 then
+      LineSegment(vwapOBSegmentoInicio[52], vwapOBSegmentoFim[52], vwapOBSegmentoDataInicio[52], vwapOBSegmentoDataFim[52],
+        False, vwapOBSegmentoRotulo[52], vwapOBSegmentoCor[52], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[52], vwapOBSegmentoHoraFim[52]);
+    if vwapOBTotalSegmentos >= 53 then
+      LineSegment(vwapOBSegmentoInicio[53], vwapOBSegmentoFim[53], vwapOBSegmentoDataInicio[53], vwapOBSegmentoDataFim[53],
+        False, vwapOBSegmentoRotulo[53], vwapOBSegmentoCor[53], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[53], vwapOBSegmentoHoraFim[53]);
+    if vwapOBTotalSegmentos >= 54 then
+      LineSegment(vwapOBSegmentoInicio[54], vwapOBSegmentoFim[54], vwapOBSegmentoDataInicio[54], vwapOBSegmentoDataFim[54],
+        False, vwapOBSegmentoRotulo[54], vwapOBSegmentoCor[54], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[54], vwapOBSegmentoHoraFim[54]);
+    if vwapOBTotalSegmentos >= 55 then
+      LineSegment(vwapOBSegmentoInicio[55], vwapOBSegmentoFim[55], vwapOBSegmentoDataInicio[55], vwapOBSegmentoDataFim[55],
+        False, vwapOBSegmentoRotulo[55], vwapOBSegmentoCor[55], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[55], vwapOBSegmentoHoraFim[55]);
+    if vwapOBTotalSegmentos >= 56 then
+      LineSegment(vwapOBSegmentoInicio[56], vwapOBSegmentoFim[56], vwapOBSegmentoDataInicio[56], vwapOBSegmentoDataFim[56],
+        False, vwapOBSegmentoRotulo[56], vwapOBSegmentoCor[56], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[56], vwapOBSegmentoHoraFim[56]);
+    if vwapOBTotalSegmentos >= 57 then
+      LineSegment(vwapOBSegmentoInicio[57], vwapOBSegmentoFim[57], vwapOBSegmentoDataInicio[57], vwapOBSegmentoDataFim[57],
+        False, vwapOBSegmentoRotulo[57], vwapOBSegmentoCor[57], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[57], vwapOBSegmentoHoraFim[57]);
+    if vwapOBTotalSegmentos >= 58 then
+      LineSegment(vwapOBSegmentoInicio[58], vwapOBSegmentoFim[58], vwapOBSegmentoDataInicio[58], vwapOBSegmentoDataFim[58],
+        False, vwapOBSegmentoRotulo[58], vwapOBSegmentoCor[58], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[58], vwapOBSegmentoHoraFim[58]);
+    if vwapOBTotalSegmentos >= 59 then
+      LineSegment(vwapOBSegmentoInicio[59], vwapOBSegmentoFim[59], vwapOBSegmentoDataInicio[59], vwapOBSegmentoDataFim[59],
+        False, vwapOBSegmentoRotulo[59], vwapOBSegmentoCor[59], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[59], vwapOBSegmentoHoraFim[59]);
+    if vwapOBTotalSegmentos >= 60 then
+      LineSegment(vwapOBSegmentoInicio[60], vwapOBSegmentoFim[60], vwapOBSegmentoDataInicio[60], vwapOBSegmentoDataFim[60],
+        False, vwapOBSegmentoRotulo[60], vwapOBSegmentoCor[60], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[60], vwapOBSegmentoHoraFim[60]);
+    if vwapOBTotalSegmentos >= 61 then
+      LineSegment(vwapOBSegmentoInicio[61], vwapOBSegmentoFim[61], vwapOBSegmentoDataInicio[61], vwapOBSegmentoDataFim[61],
+        False, vwapOBSegmentoRotulo[61], vwapOBSegmentoCor[61], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[61], vwapOBSegmentoHoraFim[61]);
+    if vwapOBTotalSegmentos >= 62 then
+      LineSegment(vwapOBSegmentoInicio[62], vwapOBSegmentoFim[62], vwapOBSegmentoDataInicio[62], vwapOBSegmentoDataFim[62],
+        False, vwapOBSegmentoRotulo[62], vwapOBSegmentoCor[62], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[62], vwapOBSegmentoHoraFim[62]);
+    if vwapOBTotalSegmentos >= 63 then
+      LineSegment(vwapOBSegmentoInicio[63], vwapOBSegmentoFim[63], vwapOBSegmentoDataInicio[63], vwapOBSegmentoDataFim[63],
+        False, vwapOBSegmentoRotulo[63], vwapOBSegmentoCor[63], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[63], vwapOBSegmentoHoraFim[63]);
+    if vwapOBTotalSegmentos >= 64 then
+      LineSegment(vwapOBSegmentoInicio[64], vwapOBSegmentoFim[64], vwapOBSegmentoDataInicio[64], vwapOBSegmentoDataFim[64],
+        False, vwapOBSegmentoRotulo[64], vwapOBSegmentoCor[64], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[64], vwapOBSegmentoHoraFim[64]);
+    if vwapOBTotalSegmentos >= 65 then
+      LineSegment(vwapOBSegmentoInicio[65], vwapOBSegmentoFim[65], vwapOBSegmentoDataInicio[65], vwapOBSegmentoDataFim[65],
+        False, vwapOBSegmentoRotulo[65], vwapOBSegmentoCor[65], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[65], vwapOBSegmentoHoraFim[65]);
+    if vwapOBTotalSegmentos >= 66 then
+      LineSegment(vwapOBSegmentoInicio[66], vwapOBSegmentoFim[66], vwapOBSegmentoDataInicio[66], vwapOBSegmentoDataFim[66],
+        False, vwapOBSegmentoRotulo[66], vwapOBSegmentoCor[66], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[66], vwapOBSegmentoHoraFim[66]);
+    if vwapOBTotalSegmentos >= 67 then
+      LineSegment(vwapOBSegmentoInicio[67], vwapOBSegmentoFim[67], vwapOBSegmentoDataInicio[67], vwapOBSegmentoDataFim[67],
+        False, vwapOBSegmentoRotulo[67], vwapOBSegmentoCor[67], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[67], vwapOBSegmentoHoraFim[67]);
+    if vwapOBTotalSegmentos >= 68 then
+      LineSegment(vwapOBSegmentoInicio[68], vwapOBSegmentoFim[68], vwapOBSegmentoDataInicio[68], vwapOBSegmentoDataFim[68],
+        False, vwapOBSegmentoRotulo[68], vwapOBSegmentoCor[68], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[68], vwapOBSegmentoHoraFim[68]);
+    if vwapOBTotalSegmentos >= 69 then
+      LineSegment(vwapOBSegmentoInicio[69], vwapOBSegmentoFim[69], vwapOBSegmentoDataInicio[69], vwapOBSegmentoDataFim[69],
+        False, vwapOBSegmentoRotulo[69], vwapOBSegmentoCor[69], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[69], vwapOBSegmentoHoraFim[69]);
+    if vwapOBTotalSegmentos >= 70 then
+      LineSegment(vwapOBSegmentoInicio[70], vwapOBSegmentoFim[70], vwapOBSegmentoDataInicio[70], vwapOBSegmentoDataFim[70],
+        False, vwapOBSegmentoRotulo[70], vwapOBSegmentoCor[70], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[70], vwapOBSegmentoHoraFim[70]);
+    if vwapOBTotalSegmentos >= 71 then
+      LineSegment(vwapOBSegmentoInicio[71], vwapOBSegmentoFim[71], vwapOBSegmentoDataInicio[71], vwapOBSegmentoDataFim[71],
+        False, vwapOBSegmentoRotulo[71], vwapOBSegmentoCor[71], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[71], vwapOBSegmentoHoraFim[71]);
+    if vwapOBTotalSegmentos >= 72 then
+      LineSegment(vwapOBSegmentoInicio[72], vwapOBSegmentoFim[72], vwapOBSegmentoDataInicio[72], vwapOBSegmentoDataFim[72],
+        False, vwapOBSegmentoRotulo[72], vwapOBSegmentoCor[72], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[72], vwapOBSegmentoHoraFim[72]);
+    if vwapOBTotalSegmentos >= 73 then
+      LineSegment(vwapOBSegmentoInicio[73], vwapOBSegmentoFim[73], vwapOBSegmentoDataInicio[73], vwapOBSegmentoDataFim[73],
+        False, vwapOBSegmentoRotulo[73], vwapOBSegmentoCor[73], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[73], vwapOBSegmentoHoraFim[73]);
+    if vwapOBTotalSegmentos >= 74 then
+      LineSegment(vwapOBSegmentoInicio[74], vwapOBSegmentoFim[74], vwapOBSegmentoDataInicio[74], vwapOBSegmentoDataFim[74],
+        False, vwapOBSegmentoRotulo[74], vwapOBSegmentoCor[74], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[74], vwapOBSegmentoHoraFim[74]);
+    if vwapOBTotalSegmentos >= 75 then
+      LineSegment(vwapOBSegmentoInicio[75], vwapOBSegmentoFim[75], vwapOBSegmentoDataInicio[75], vwapOBSegmentoDataFim[75],
+        False, vwapOBSegmentoRotulo[75], vwapOBSegmentoCor[75], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[75], vwapOBSegmentoHoraFim[75]);
+    if vwapOBTotalSegmentos >= 76 then
+      LineSegment(vwapOBSegmentoInicio[76], vwapOBSegmentoFim[76], vwapOBSegmentoDataInicio[76], vwapOBSegmentoDataFim[76],
+        False, vwapOBSegmentoRotulo[76], vwapOBSegmentoCor[76], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[76], vwapOBSegmentoHoraFim[76]);
+    if vwapOBTotalSegmentos >= 77 then
+      LineSegment(vwapOBSegmentoInicio[77], vwapOBSegmentoFim[77], vwapOBSegmentoDataInicio[77], vwapOBSegmentoDataFim[77],
+        False, vwapOBSegmentoRotulo[77], vwapOBSegmentoCor[77], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[77], vwapOBSegmentoHoraFim[77]);
+    if vwapOBTotalSegmentos >= 78 then
+      LineSegment(vwapOBSegmentoInicio[78], vwapOBSegmentoFim[78], vwapOBSegmentoDataInicio[78], vwapOBSegmentoDataFim[78],
+        False, vwapOBSegmentoRotulo[78], vwapOBSegmentoCor[78], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[78], vwapOBSegmentoHoraFim[78]);
+    if vwapOBTotalSegmentos >= 79 then
+      LineSegment(vwapOBSegmentoInicio[79], vwapOBSegmentoFim[79], vwapOBSegmentoDataInicio[79], vwapOBSegmentoDataFim[79],
+        False, vwapOBSegmentoRotulo[79], vwapOBSegmentoCor[79], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[79], vwapOBSegmentoHoraFim[79]);
+    if vwapOBTotalSegmentos >= 80 then
+      LineSegment(vwapOBSegmentoInicio[80], vwapOBSegmentoFim[80], vwapOBSegmentoDataInicio[80], vwapOBSegmentoDataFim[80],
+        False, vwapOBSegmentoRotulo[80], vwapOBSegmentoCor[80], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[80], vwapOBSegmentoHoraFim[80]);
+    if vwapOBTotalSegmentos >= 81 then
+      LineSegment(vwapOBSegmentoInicio[81], vwapOBSegmentoFim[81], vwapOBSegmentoDataInicio[81], vwapOBSegmentoDataFim[81],
+        False, vwapOBSegmentoRotulo[81], vwapOBSegmentoCor[81], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[81], vwapOBSegmentoHoraFim[81]);
+    if vwapOBTotalSegmentos >= 82 then
+      LineSegment(vwapOBSegmentoInicio[82], vwapOBSegmentoFim[82], vwapOBSegmentoDataInicio[82], vwapOBSegmentoDataFim[82],
+        False, vwapOBSegmentoRotulo[82], vwapOBSegmentoCor[82], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[82], vwapOBSegmentoHoraFim[82]);
+    if vwapOBTotalSegmentos >= 83 then
+      LineSegment(vwapOBSegmentoInicio[83], vwapOBSegmentoFim[83], vwapOBSegmentoDataInicio[83], vwapOBSegmentoDataFim[83],
+        False, vwapOBSegmentoRotulo[83], vwapOBSegmentoCor[83], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[83], vwapOBSegmentoHoraFim[83]);
+    if vwapOBTotalSegmentos >= 84 then
+      LineSegment(vwapOBSegmentoInicio[84], vwapOBSegmentoFim[84], vwapOBSegmentoDataInicio[84], vwapOBSegmentoDataFim[84],
+        False, vwapOBSegmentoRotulo[84], vwapOBSegmentoCor[84], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[84], vwapOBSegmentoHoraFim[84]);
+    if vwapOBTotalSegmentos >= 85 then
+      LineSegment(vwapOBSegmentoInicio[85], vwapOBSegmentoFim[85], vwapOBSegmentoDataInicio[85], vwapOBSegmentoDataFim[85],
+        False, vwapOBSegmentoRotulo[85], vwapOBSegmentoCor[85], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[85], vwapOBSegmentoHoraFim[85]);
+    if vwapOBTotalSegmentos >= 86 then
+      LineSegment(vwapOBSegmentoInicio[86], vwapOBSegmentoFim[86], vwapOBSegmentoDataInicio[86], vwapOBSegmentoDataFim[86],
+        False, vwapOBSegmentoRotulo[86], vwapOBSegmentoCor[86], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[86], vwapOBSegmentoHoraFim[86]);
+    if vwapOBTotalSegmentos >= 87 then
+      LineSegment(vwapOBSegmentoInicio[87], vwapOBSegmentoFim[87], vwapOBSegmentoDataInicio[87], vwapOBSegmentoDataFim[87],
+        False, vwapOBSegmentoRotulo[87], vwapOBSegmentoCor[87], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[87], vwapOBSegmentoHoraFim[87]);
+    if vwapOBTotalSegmentos >= 88 then
+      LineSegment(vwapOBSegmentoInicio[88], vwapOBSegmentoFim[88], vwapOBSegmentoDataInicio[88], vwapOBSegmentoDataFim[88],
+        False, vwapOBSegmentoRotulo[88], vwapOBSegmentoCor[88], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[88], vwapOBSegmentoHoraFim[88]);
+    if vwapOBTotalSegmentos >= 89 then
+      LineSegment(vwapOBSegmentoInicio[89], vwapOBSegmentoFim[89], vwapOBSegmentoDataInicio[89], vwapOBSegmentoDataFim[89],
+        False, vwapOBSegmentoRotulo[89], vwapOBSegmentoCor[89], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[89], vwapOBSegmentoHoraFim[89]);
+    if vwapOBTotalSegmentos >= 90 then
+      LineSegment(vwapOBSegmentoInicio[90], vwapOBSegmentoFim[90], vwapOBSegmentoDataInicio[90], vwapOBSegmentoDataFim[90],
+        False, vwapOBSegmentoRotulo[90], vwapOBSegmentoCor[90], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[90], vwapOBSegmentoHoraFim[90]);
+    if vwapOBTotalSegmentos >= 91 then
+      LineSegment(vwapOBSegmentoInicio[91], vwapOBSegmentoFim[91], vwapOBSegmentoDataInicio[91], vwapOBSegmentoDataFim[91],
+        False, vwapOBSegmentoRotulo[91], vwapOBSegmentoCor[91], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[91], vwapOBSegmentoHoraFim[91]);
+    if vwapOBTotalSegmentos >= 92 then
+      LineSegment(vwapOBSegmentoInicio[92], vwapOBSegmentoFim[92], vwapOBSegmentoDataInicio[92], vwapOBSegmentoDataFim[92],
+        False, vwapOBSegmentoRotulo[92], vwapOBSegmentoCor[92], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[92], vwapOBSegmentoHoraFim[92]);
+    if vwapOBTotalSegmentos >= 93 then
+      LineSegment(vwapOBSegmentoInicio[93], vwapOBSegmentoFim[93], vwapOBSegmentoDataInicio[93], vwapOBSegmentoDataFim[93],
+        False, vwapOBSegmentoRotulo[93], vwapOBSegmentoCor[93], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[93], vwapOBSegmentoHoraFim[93]);
+    if vwapOBTotalSegmentos >= 94 then
+      LineSegment(vwapOBSegmentoInicio[94], vwapOBSegmentoFim[94], vwapOBSegmentoDataInicio[94], vwapOBSegmentoDataFim[94],
+        False, vwapOBSegmentoRotulo[94], vwapOBSegmentoCor[94], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[94], vwapOBSegmentoHoraFim[94]);
+    if vwapOBTotalSegmentos >= 95 then
+      LineSegment(vwapOBSegmentoInicio[95], vwapOBSegmentoFim[95], vwapOBSegmentoDataInicio[95], vwapOBSegmentoDataFim[95],
+        False, vwapOBSegmentoRotulo[95], vwapOBSegmentoCor[95], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[95], vwapOBSegmentoHoraFim[95]);
+    if vwapOBTotalSegmentos >= 96 then
+      LineSegment(vwapOBSegmentoInicio[96], vwapOBSegmentoFim[96], vwapOBSegmentoDataInicio[96], vwapOBSegmentoDataFim[96],
+        False, vwapOBSegmentoRotulo[96], vwapOBSegmentoCor[96], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[96], vwapOBSegmentoHoraFim[96]);
+    if vwapOBTotalSegmentos >= 97 then
+      LineSegment(vwapOBSegmentoInicio[97], vwapOBSegmentoFim[97], vwapOBSegmentoDataInicio[97], vwapOBSegmentoDataFim[97],
+        False, vwapOBSegmentoRotulo[97], vwapOBSegmentoCor[97], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[97], vwapOBSegmentoHoraFim[97]);
+    if vwapOBTotalSegmentos >= 98 then
+      LineSegment(vwapOBSegmentoInicio[98], vwapOBSegmentoFim[98], vwapOBSegmentoDataInicio[98], vwapOBSegmentoDataFim[98],
+        False, vwapOBSegmentoRotulo[98], vwapOBSegmentoCor[98], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[98], vwapOBSegmentoHoraFim[98]);
+    if vwapOBTotalSegmentos >= 99 then
+      LineSegment(vwapOBSegmentoInicio[99], vwapOBSegmentoFim[99], vwapOBSegmentoDataInicio[99], vwapOBSegmentoDataFim[99],
+        False, vwapOBSegmentoRotulo[99], vwapOBSegmentoCor[99], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[99], vwapOBSegmentoHoraFim[99]);
+    if vwapOBTotalSegmentos >= 100 then
+      LineSegment(vwapOBSegmentoInicio[100], vwapOBSegmentoFim[100], vwapOBSegmentoDataInicio[100], vwapOBSegmentoDataFim[100],
+        False, vwapOBSegmentoRotulo[100], vwapOBSegmentoCor[100], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[100], vwapOBSegmentoHoraFim[100]);
+    if vwapOBTotalSegmentos >= 101 then
+      LineSegment(vwapOBSegmentoInicio[101], vwapOBSegmentoFim[101], vwapOBSegmentoDataInicio[101], vwapOBSegmentoDataFim[101],
+        False, vwapOBSegmentoRotulo[101], vwapOBSegmentoCor[101], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[101], vwapOBSegmentoHoraFim[101]);
+    if vwapOBTotalSegmentos >= 102 then
+      LineSegment(vwapOBSegmentoInicio[102], vwapOBSegmentoFim[102], vwapOBSegmentoDataInicio[102], vwapOBSegmentoDataFim[102],
+        False, vwapOBSegmentoRotulo[102], vwapOBSegmentoCor[102], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[102], vwapOBSegmentoHoraFim[102]);
+    if vwapOBTotalSegmentos >= 103 then
+      LineSegment(vwapOBSegmentoInicio[103], vwapOBSegmentoFim[103], vwapOBSegmentoDataInicio[103], vwapOBSegmentoDataFim[103],
+        False, vwapOBSegmentoRotulo[103], vwapOBSegmentoCor[103], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[103], vwapOBSegmentoHoraFim[103]);
+    if vwapOBTotalSegmentos >= 104 then
+      LineSegment(vwapOBSegmentoInicio[104], vwapOBSegmentoFim[104], vwapOBSegmentoDataInicio[104], vwapOBSegmentoDataFim[104],
+        False, vwapOBSegmentoRotulo[104], vwapOBSegmentoCor[104], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[104], vwapOBSegmentoHoraFim[104]);
+    if vwapOBTotalSegmentos >= 105 then
+      LineSegment(vwapOBSegmentoInicio[105], vwapOBSegmentoFim[105], vwapOBSegmentoDataInicio[105], vwapOBSegmentoDataFim[105],
+        False, vwapOBSegmentoRotulo[105], vwapOBSegmentoCor[105], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[105], vwapOBSegmentoHoraFim[105]);
+    if vwapOBTotalSegmentos >= 106 then
+      LineSegment(vwapOBSegmentoInicio[106], vwapOBSegmentoFim[106], vwapOBSegmentoDataInicio[106], vwapOBSegmentoDataFim[106],
+        False, vwapOBSegmentoRotulo[106], vwapOBSegmentoCor[106], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[106], vwapOBSegmentoHoraFim[106]);
+    if vwapOBTotalSegmentos >= 107 then
+      LineSegment(vwapOBSegmentoInicio[107], vwapOBSegmentoFim[107], vwapOBSegmentoDataInicio[107], vwapOBSegmentoDataFim[107],
+        False, vwapOBSegmentoRotulo[107], vwapOBSegmentoCor[107], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[107], vwapOBSegmentoHoraFim[107]);
+    if vwapOBTotalSegmentos >= 108 then
+      LineSegment(vwapOBSegmentoInicio[108], vwapOBSegmentoFim[108], vwapOBSegmentoDataInicio[108], vwapOBSegmentoDataFim[108],
+        False, vwapOBSegmentoRotulo[108], vwapOBSegmentoCor[108], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[108], vwapOBSegmentoHoraFim[108]);
+    if vwapOBTotalSegmentos >= 109 then
+      LineSegment(vwapOBSegmentoInicio[109], vwapOBSegmentoFim[109], vwapOBSegmentoDataInicio[109], vwapOBSegmentoDataFim[109],
+        False, vwapOBSegmentoRotulo[109], vwapOBSegmentoCor[109], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[109], vwapOBSegmentoHoraFim[109]);
+    if vwapOBTotalSegmentos >= 110 then
+      LineSegment(vwapOBSegmentoInicio[110], vwapOBSegmentoFim[110], vwapOBSegmentoDataInicio[110], vwapOBSegmentoDataFim[110],
+        False, vwapOBSegmentoRotulo[110], vwapOBSegmentoCor[110], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[110], vwapOBSegmentoHoraFim[110]);
+    if vwapOBTotalSegmentos >= 111 then
+      LineSegment(vwapOBSegmentoInicio[111], vwapOBSegmentoFim[111], vwapOBSegmentoDataInicio[111], vwapOBSegmentoDataFim[111],
+        False, vwapOBSegmentoRotulo[111], vwapOBSegmentoCor[111], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[111], vwapOBSegmentoHoraFim[111]);
+    if vwapOBTotalSegmentos >= 112 then
+      LineSegment(vwapOBSegmentoInicio[112], vwapOBSegmentoFim[112], vwapOBSegmentoDataInicio[112], vwapOBSegmentoDataFim[112],
+        False, vwapOBSegmentoRotulo[112], vwapOBSegmentoCor[112], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[112], vwapOBSegmentoHoraFim[112]);
+    if vwapOBTotalSegmentos >= 113 then
+      LineSegment(vwapOBSegmentoInicio[113], vwapOBSegmentoFim[113], vwapOBSegmentoDataInicio[113], vwapOBSegmentoDataFim[113],
+        False, vwapOBSegmentoRotulo[113], vwapOBSegmentoCor[113], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[113], vwapOBSegmentoHoraFim[113]);
+    if vwapOBTotalSegmentos >= 114 then
+      LineSegment(vwapOBSegmentoInicio[114], vwapOBSegmentoFim[114], vwapOBSegmentoDataInicio[114], vwapOBSegmentoDataFim[114],
+        False, vwapOBSegmentoRotulo[114], vwapOBSegmentoCor[114], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[114], vwapOBSegmentoHoraFim[114]);
+    if vwapOBTotalSegmentos >= 115 then
+      LineSegment(vwapOBSegmentoInicio[115], vwapOBSegmentoFim[115], vwapOBSegmentoDataInicio[115], vwapOBSegmentoDataFim[115],
+        False, vwapOBSegmentoRotulo[115], vwapOBSegmentoCor[115], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[115], vwapOBSegmentoHoraFim[115]);
+    if vwapOBTotalSegmentos >= 116 then
+      LineSegment(vwapOBSegmentoInicio[116], vwapOBSegmentoFim[116], vwapOBSegmentoDataInicio[116], vwapOBSegmentoDataFim[116],
+        False, vwapOBSegmentoRotulo[116], vwapOBSegmentoCor[116], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[116], vwapOBSegmentoHoraFim[116]);
+    if vwapOBTotalSegmentos >= 117 then
+      LineSegment(vwapOBSegmentoInicio[117], vwapOBSegmentoFim[117], vwapOBSegmentoDataInicio[117], vwapOBSegmentoDataFim[117],
+        False, vwapOBSegmentoRotulo[117], vwapOBSegmentoCor[117], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[117], vwapOBSegmentoHoraFim[117]);
+    if vwapOBTotalSegmentos >= 118 then
+      LineSegment(vwapOBSegmentoInicio[118], vwapOBSegmentoFim[118], vwapOBSegmentoDataInicio[118], vwapOBSegmentoDataFim[118],
+        False, vwapOBSegmentoRotulo[118], vwapOBSegmentoCor[118], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[118], vwapOBSegmentoHoraFim[118]);
+    if vwapOBTotalSegmentos >= 119 then
+      LineSegment(vwapOBSegmentoInicio[119], vwapOBSegmentoFim[119], vwapOBSegmentoDataInicio[119], vwapOBSegmentoDataFim[119],
+        False, vwapOBSegmentoRotulo[119], vwapOBSegmentoCor[119], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[119], vwapOBSegmentoHoraFim[119]);
+    if vwapOBTotalSegmentos >= 120 then
+      LineSegment(vwapOBSegmentoInicio[120], vwapOBSegmentoFim[120], vwapOBSegmentoDataInicio[120], vwapOBSegmentoDataFim[120],
+        False, vwapOBSegmentoRotulo[120], vwapOBSegmentoCor[120], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[120], vwapOBSegmentoHoraFim[120]);
+    if vwapOBTotalSegmentos >= 121 then
+      LineSegment(vwapOBSegmentoInicio[121], vwapOBSegmentoFim[121], vwapOBSegmentoDataInicio[121], vwapOBSegmentoDataFim[121],
+        False, vwapOBSegmentoRotulo[121], vwapOBSegmentoCor[121], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[121], vwapOBSegmentoHoraFim[121]);
+    if vwapOBTotalSegmentos >= 122 then
+      LineSegment(vwapOBSegmentoInicio[122], vwapOBSegmentoFim[122], vwapOBSegmentoDataInicio[122], vwapOBSegmentoDataFim[122],
+        False, vwapOBSegmentoRotulo[122], vwapOBSegmentoCor[122], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[122], vwapOBSegmentoHoraFim[122]);
+    if vwapOBTotalSegmentos >= 123 then
+      LineSegment(vwapOBSegmentoInicio[123], vwapOBSegmentoFim[123], vwapOBSegmentoDataInicio[123], vwapOBSegmentoDataFim[123],
+        False, vwapOBSegmentoRotulo[123], vwapOBSegmentoCor[123], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[123], vwapOBSegmentoHoraFim[123]);
+    if vwapOBTotalSegmentos >= 124 then
+      LineSegment(vwapOBSegmentoInicio[124], vwapOBSegmentoFim[124], vwapOBSegmentoDataInicio[124], vwapOBSegmentoDataFim[124],
+        False, vwapOBSegmentoRotulo[124], vwapOBSegmentoCor[124], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[124], vwapOBSegmentoHoraFim[124]);
+    if vwapOBTotalSegmentos >= 125 then
+      LineSegment(vwapOBSegmentoInicio[125], vwapOBSegmentoFim[125], vwapOBSegmentoDataInicio[125], vwapOBSegmentoDataFim[125],
+        False, vwapOBSegmentoRotulo[125], vwapOBSegmentoCor[125], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[125], vwapOBSegmentoHoraFim[125]);
+    if vwapOBTotalSegmentos >= 126 then
+      LineSegment(vwapOBSegmentoInicio[126], vwapOBSegmentoFim[126], vwapOBSegmentoDataInicio[126], vwapOBSegmentoDataFim[126],
+        False, vwapOBSegmentoRotulo[126], vwapOBSegmentoCor[126], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[126], vwapOBSegmentoHoraFim[126]);
+    if vwapOBTotalSegmentos >= 127 then
+      LineSegment(vwapOBSegmentoInicio[127], vwapOBSegmentoFim[127], vwapOBSegmentoDataInicio[127], vwapOBSegmentoDataFim[127],
+        False, vwapOBSegmentoRotulo[127], vwapOBSegmentoCor[127], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[127], vwapOBSegmentoHoraFim[127]);
+    if vwapOBTotalSegmentos >= 128 then
+      LineSegment(vwapOBSegmentoInicio[128], vwapOBSegmentoFim[128], vwapOBSegmentoDataInicio[128], vwapOBSegmentoDataFim[128],
+        False, vwapOBSegmentoRotulo[128], vwapOBSegmentoCor[128], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[128], vwapOBSegmentoHoraFim[128]);
+    if vwapOBTotalSegmentos >= 129 then
+      LineSegment(vwapOBSegmentoInicio[129], vwapOBSegmentoFim[129], vwapOBSegmentoDataInicio[129], vwapOBSegmentoDataFim[129],
+        False, vwapOBSegmentoRotulo[129], vwapOBSegmentoCor[129], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[129], vwapOBSegmentoHoraFim[129]);
+    if vwapOBTotalSegmentos >= 130 then
+      LineSegment(vwapOBSegmentoInicio[130], vwapOBSegmentoFim[130], vwapOBSegmentoDataInicio[130], vwapOBSegmentoDataFim[130],
+        False, vwapOBSegmentoRotulo[130], vwapOBSegmentoCor[130], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[130], vwapOBSegmentoHoraFim[130]);
+    if vwapOBTotalSegmentos >= 131 then
+      LineSegment(vwapOBSegmentoInicio[131], vwapOBSegmentoFim[131], vwapOBSegmentoDataInicio[131], vwapOBSegmentoDataFim[131],
+        False, vwapOBSegmentoRotulo[131], vwapOBSegmentoCor[131], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[131], vwapOBSegmentoHoraFim[131]);
+    if vwapOBTotalSegmentos >= 132 then
+      LineSegment(vwapOBSegmentoInicio[132], vwapOBSegmentoFim[132], vwapOBSegmentoDataInicio[132], vwapOBSegmentoDataFim[132],
+        False, vwapOBSegmentoRotulo[132], vwapOBSegmentoCor[132], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[132], vwapOBSegmentoHoraFim[132]);
+    if vwapOBTotalSegmentos >= 133 then
+      LineSegment(vwapOBSegmentoInicio[133], vwapOBSegmentoFim[133], vwapOBSegmentoDataInicio[133], vwapOBSegmentoDataFim[133],
+        False, vwapOBSegmentoRotulo[133], vwapOBSegmentoCor[133], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[133], vwapOBSegmentoHoraFim[133]);
+    if vwapOBTotalSegmentos >= 134 then
+      LineSegment(vwapOBSegmentoInicio[134], vwapOBSegmentoFim[134], vwapOBSegmentoDataInicio[134], vwapOBSegmentoDataFim[134],
+        False, vwapOBSegmentoRotulo[134], vwapOBSegmentoCor[134], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[134], vwapOBSegmentoHoraFim[134]);
+    if vwapOBTotalSegmentos >= 135 then
+      LineSegment(vwapOBSegmentoInicio[135], vwapOBSegmentoFim[135], vwapOBSegmentoDataInicio[135], vwapOBSegmentoDataFim[135],
+        False, vwapOBSegmentoRotulo[135], vwapOBSegmentoCor[135], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[135], vwapOBSegmentoHoraFim[135]);
+    if vwapOBTotalSegmentos >= 136 then
+      LineSegment(vwapOBSegmentoInicio[136], vwapOBSegmentoFim[136], vwapOBSegmentoDataInicio[136], vwapOBSegmentoDataFim[136],
+        False, vwapOBSegmentoRotulo[136], vwapOBSegmentoCor[136], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[136], vwapOBSegmentoHoraFim[136]);
+    if vwapOBTotalSegmentos >= 137 then
+      LineSegment(vwapOBSegmentoInicio[137], vwapOBSegmentoFim[137], vwapOBSegmentoDataInicio[137], vwapOBSegmentoDataFim[137],
+        False, vwapOBSegmentoRotulo[137], vwapOBSegmentoCor[137], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[137], vwapOBSegmentoHoraFim[137]);
+    if vwapOBTotalSegmentos >= 138 then
+      LineSegment(vwapOBSegmentoInicio[138], vwapOBSegmentoFim[138], vwapOBSegmentoDataInicio[138], vwapOBSegmentoDataFim[138],
+        False, vwapOBSegmentoRotulo[138], vwapOBSegmentoCor[138], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[138], vwapOBSegmentoHoraFim[138]);
+    if vwapOBTotalSegmentos >= 139 then
+      LineSegment(vwapOBSegmentoInicio[139], vwapOBSegmentoFim[139], vwapOBSegmentoDataInicio[139], vwapOBSegmentoDataFim[139],
+        False, vwapOBSegmentoRotulo[139], vwapOBSegmentoCor[139], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[139], vwapOBSegmentoHoraFim[139]);
+    if vwapOBTotalSegmentos >= 140 then
+      LineSegment(vwapOBSegmentoInicio[140], vwapOBSegmentoFim[140], vwapOBSegmentoDataInicio[140], vwapOBSegmentoDataFim[140],
+        False, vwapOBSegmentoRotulo[140], vwapOBSegmentoCor[140], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[140], vwapOBSegmentoHoraFim[140]);
+    if vwapOBTotalSegmentos >= 141 then
+      LineSegment(vwapOBSegmentoInicio[141], vwapOBSegmentoFim[141], vwapOBSegmentoDataInicio[141], vwapOBSegmentoDataFim[141],
+        False, vwapOBSegmentoRotulo[141], vwapOBSegmentoCor[141], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[141], vwapOBSegmentoHoraFim[141]);
+    if vwapOBTotalSegmentos >= 142 then
+      LineSegment(vwapOBSegmentoInicio[142], vwapOBSegmentoFim[142], vwapOBSegmentoDataInicio[142], vwapOBSegmentoDataFim[142],
+        False, vwapOBSegmentoRotulo[142], vwapOBSegmentoCor[142], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[142], vwapOBSegmentoHoraFim[142]);
+    if vwapOBTotalSegmentos >= 143 then
+      LineSegment(vwapOBSegmentoInicio[143], vwapOBSegmentoFim[143], vwapOBSegmentoDataInicio[143], vwapOBSegmentoDataFim[143],
+        False, vwapOBSegmentoRotulo[143], vwapOBSegmentoCor[143], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[143], vwapOBSegmentoHoraFim[143]);
+    if vwapOBTotalSegmentos >= 144 then
+      LineSegment(vwapOBSegmentoInicio[144], vwapOBSegmentoFim[144], vwapOBSegmentoDataInicio[144], vwapOBSegmentoDataFim[144],
+        False, vwapOBSegmentoRotulo[144], vwapOBSegmentoCor[144], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[144], vwapOBSegmentoHoraFim[144]);
+    if vwapOBTotalSegmentos >= 145 then
+      LineSegment(vwapOBSegmentoInicio[145], vwapOBSegmentoFim[145], vwapOBSegmentoDataInicio[145], vwapOBSegmentoDataFim[145],
+        False, vwapOBSegmentoRotulo[145], vwapOBSegmentoCor[145], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[145], vwapOBSegmentoHoraFim[145]);
+    if vwapOBTotalSegmentos >= 146 then
+      LineSegment(vwapOBSegmentoInicio[146], vwapOBSegmentoFim[146], vwapOBSegmentoDataInicio[146], vwapOBSegmentoDataFim[146],
+        False, vwapOBSegmentoRotulo[146], vwapOBSegmentoCor[146], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[146], vwapOBSegmentoHoraFim[146]);
+    if vwapOBTotalSegmentos >= 147 then
+      LineSegment(vwapOBSegmentoInicio[147], vwapOBSegmentoFim[147], vwapOBSegmentoDataInicio[147], vwapOBSegmentoDataFim[147],
+        False, vwapOBSegmentoRotulo[147], vwapOBSegmentoCor[147], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[147], vwapOBSegmentoHoraFim[147]);
+    if vwapOBTotalSegmentos >= 148 then
+      LineSegment(vwapOBSegmentoInicio[148], vwapOBSegmentoFim[148], vwapOBSegmentoDataInicio[148], vwapOBSegmentoDataFim[148],
+        False, vwapOBSegmentoRotulo[148], vwapOBSegmentoCor[148], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[148], vwapOBSegmentoHoraFim[148]);
+    if vwapOBTotalSegmentos >= 149 then
+      LineSegment(vwapOBSegmentoInicio[149], vwapOBSegmentoFim[149], vwapOBSegmentoDataInicio[149], vwapOBSegmentoDataFim[149],
+        False, vwapOBSegmentoRotulo[149], vwapOBSegmentoCor[149], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[149], vwapOBSegmentoHoraFim[149]);
+    if vwapOBTotalSegmentos >= 150 then
+      LineSegment(vwapOBSegmentoInicio[150], vwapOBSegmentoFim[150], vwapOBSegmentoDataInicio[150], vwapOBSegmentoDataFim[150],
+        False, vwapOBSegmentoRotulo[150], vwapOBSegmentoCor[150], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[150], vwapOBSegmentoHoraFim[150]);
+    if vwapOBTotalSegmentos >= 151 then
+      LineSegment(vwapOBSegmentoInicio[151], vwapOBSegmentoFim[151], vwapOBSegmentoDataInicio[151], vwapOBSegmentoDataFim[151],
+        False, vwapOBSegmentoRotulo[151], vwapOBSegmentoCor[151], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[151], vwapOBSegmentoHoraFim[151]);
+    if vwapOBTotalSegmentos >= 152 then
+      LineSegment(vwapOBSegmentoInicio[152], vwapOBSegmentoFim[152], vwapOBSegmentoDataInicio[152], vwapOBSegmentoDataFim[152],
+        False, vwapOBSegmentoRotulo[152], vwapOBSegmentoCor[152], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[152], vwapOBSegmentoHoraFim[152]);
+    if vwapOBTotalSegmentos >= 153 then
+      LineSegment(vwapOBSegmentoInicio[153], vwapOBSegmentoFim[153], vwapOBSegmentoDataInicio[153], vwapOBSegmentoDataFim[153],
+        False, vwapOBSegmentoRotulo[153], vwapOBSegmentoCor[153], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[153], vwapOBSegmentoHoraFim[153]);
+    if vwapOBTotalSegmentos >= 154 then
+      LineSegment(vwapOBSegmentoInicio[154], vwapOBSegmentoFim[154], vwapOBSegmentoDataInicio[154], vwapOBSegmentoDataFim[154],
+        False, vwapOBSegmentoRotulo[154], vwapOBSegmentoCor[154], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[154], vwapOBSegmentoHoraFim[154]);
+    if vwapOBTotalSegmentos >= 155 then
+      LineSegment(vwapOBSegmentoInicio[155], vwapOBSegmentoFim[155], vwapOBSegmentoDataInicio[155], vwapOBSegmentoDataFim[155],
+        False, vwapOBSegmentoRotulo[155], vwapOBSegmentoCor[155], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[155], vwapOBSegmentoHoraFim[155]);
+    if vwapOBTotalSegmentos >= 156 then
+      LineSegment(vwapOBSegmentoInicio[156], vwapOBSegmentoFim[156], vwapOBSegmentoDataInicio[156], vwapOBSegmentoDataFim[156],
+        False, vwapOBSegmentoRotulo[156], vwapOBSegmentoCor[156], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[156], vwapOBSegmentoHoraFim[156]);
+    if vwapOBTotalSegmentos >= 157 then
+      LineSegment(vwapOBSegmentoInicio[157], vwapOBSegmentoFim[157], vwapOBSegmentoDataInicio[157], vwapOBSegmentoDataFim[157],
+        False, vwapOBSegmentoRotulo[157], vwapOBSegmentoCor[157], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[157], vwapOBSegmentoHoraFim[157]);
+    if vwapOBTotalSegmentos >= 158 then
+      LineSegment(vwapOBSegmentoInicio[158], vwapOBSegmentoFim[158], vwapOBSegmentoDataInicio[158], vwapOBSegmentoDataFim[158],
+        False, vwapOBSegmentoRotulo[158], vwapOBSegmentoCor[158], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[158], vwapOBSegmentoHoraFim[158]);
+    if vwapOBTotalSegmentos >= 159 then
+      LineSegment(vwapOBSegmentoInicio[159], vwapOBSegmentoFim[159], vwapOBSegmentoDataInicio[159], vwapOBSegmentoDataFim[159],
+        False, vwapOBSegmentoRotulo[159], vwapOBSegmentoCor[159], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[159], vwapOBSegmentoHoraFim[159]);
+    if vwapOBTotalSegmentos >= 160 then
+      LineSegment(vwapOBSegmentoInicio[160], vwapOBSegmentoFim[160], vwapOBSegmentoDataInicio[160], vwapOBSegmentoDataFim[160],
+        False, vwapOBSegmentoRotulo[160], vwapOBSegmentoCor[160], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[160], vwapOBSegmentoHoraFim[160]);
+    if vwapOBTotalSegmentos >= 161 then
+      LineSegment(vwapOBSegmentoInicio[161], vwapOBSegmentoFim[161], vwapOBSegmentoDataInicio[161], vwapOBSegmentoDataFim[161],
+        False, vwapOBSegmentoRotulo[161], vwapOBSegmentoCor[161], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[161], vwapOBSegmentoHoraFim[161]);
+    if vwapOBTotalSegmentos >= 162 then
+      LineSegment(vwapOBSegmentoInicio[162], vwapOBSegmentoFim[162], vwapOBSegmentoDataInicio[162], vwapOBSegmentoDataFim[162],
+        False, vwapOBSegmentoRotulo[162], vwapOBSegmentoCor[162], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[162], vwapOBSegmentoHoraFim[162]);
+    if vwapOBTotalSegmentos >= 163 then
+      LineSegment(vwapOBSegmentoInicio[163], vwapOBSegmentoFim[163], vwapOBSegmentoDataInicio[163], vwapOBSegmentoDataFim[163],
+        False, vwapOBSegmentoRotulo[163], vwapOBSegmentoCor[163], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[163], vwapOBSegmentoHoraFim[163]);
+    if vwapOBTotalSegmentos >= 164 then
+      LineSegment(vwapOBSegmentoInicio[164], vwapOBSegmentoFim[164], vwapOBSegmentoDataInicio[164], vwapOBSegmentoDataFim[164],
+        False, vwapOBSegmentoRotulo[164], vwapOBSegmentoCor[164], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[164], vwapOBSegmentoHoraFim[164]);
+    if vwapOBTotalSegmentos >= 165 then
+      LineSegment(vwapOBSegmentoInicio[165], vwapOBSegmentoFim[165], vwapOBSegmentoDataInicio[165], vwapOBSegmentoDataFim[165],
+        False, vwapOBSegmentoRotulo[165], vwapOBSegmentoCor[165], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[165], vwapOBSegmentoHoraFim[165]);
+    if vwapOBTotalSegmentos >= 166 then
+      LineSegment(vwapOBSegmentoInicio[166], vwapOBSegmentoFim[166], vwapOBSegmentoDataInicio[166], vwapOBSegmentoDataFim[166],
+        False, vwapOBSegmentoRotulo[166], vwapOBSegmentoCor[166], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[166], vwapOBSegmentoHoraFim[166]);
+    if vwapOBTotalSegmentos >= 167 then
+      LineSegment(vwapOBSegmentoInicio[167], vwapOBSegmentoFim[167], vwapOBSegmentoDataInicio[167], vwapOBSegmentoDataFim[167],
+        False, vwapOBSegmentoRotulo[167], vwapOBSegmentoCor[167], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[167], vwapOBSegmentoHoraFim[167]);
+    if vwapOBTotalSegmentos >= 168 then
+      LineSegment(vwapOBSegmentoInicio[168], vwapOBSegmentoFim[168], vwapOBSegmentoDataInicio[168], vwapOBSegmentoDataFim[168],
+        False, vwapOBSegmentoRotulo[168], vwapOBSegmentoCor[168], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[168], vwapOBSegmentoHoraFim[168]);
+    if vwapOBTotalSegmentos >= 169 then
+      LineSegment(vwapOBSegmentoInicio[169], vwapOBSegmentoFim[169], vwapOBSegmentoDataInicio[169], vwapOBSegmentoDataFim[169],
+        False, vwapOBSegmentoRotulo[169], vwapOBSegmentoCor[169], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[169], vwapOBSegmentoHoraFim[169]);
+    if vwapOBTotalSegmentos >= 170 then
+      LineSegment(vwapOBSegmentoInicio[170], vwapOBSegmentoFim[170], vwapOBSegmentoDataInicio[170], vwapOBSegmentoDataFim[170],
+        False, vwapOBSegmentoRotulo[170], vwapOBSegmentoCor[170], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[170], vwapOBSegmentoHoraFim[170]);
+    if vwapOBTotalSegmentos >= 171 then
+      LineSegment(vwapOBSegmentoInicio[171], vwapOBSegmentoFim[171], vwapOBSegmentoDataInicio[171], vwapOBSegmentoDataFim[171],
+        False, vwapOBSegmentoRotulo[171], vwapOBSegmentoCor[171], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[171], vwapOBSegmentoHoraFim[171]);
+    if vwapOBTotalSegmentos >= 172 then
+      LineSegment(vwapOBSegmentoInicio[172], vwapOBSegmentoFim[172], vwapOBSegmentoDataInicio[172], vwapOBSegmentoDataFim[172],
+        False, vwapOBSegmentoRotulo[172], vwapOBSegmentoCor[172], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[172], vwapOBSegmentoHoraFim[172]);
+    if vwapOBTotalSegmentos >= 173 then
+      LineSegment(vwapOBSegmentoInicio[173], vwapOBSegmentoFim[173], vwapOBSegmentoDataInicio[173], vwapOBSegmentoDataFim[173],
+        False, vwapOBSegmentoRotulo[173], vwapOBSegmentoCor[173], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[173], vwapOBSegmentoHoraFim[173]);
+    if vwapOBTotalSegmentos >= 174 then
+      LineSegment(vwapOBSegmentoInicio[174], vwapOBSegmentoFim[174], vwapOBSegmentoDataInicio[174], vwapOBSegmentoDataFim[174],
+        False, vwapOBSegmentoRotulo[174], vwapOBSegmentoCor[174], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[174], vwapOBSegmentoHoraFim[174]);
+    if vwapOBTotalSegmentos >= 175 then
+      LineSegment(vwapOBSegmentoInicio[175], vwapOBSegmentoFim[175], vwapOBSegmentoDataInicio[175], vwapOBSegmentoDataFim[175],
+        False, vwapOBSegmentoRotulo[175], vwapOBSegmentoCor[175], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[175], vwapOBSegmentoHoraFim[175]);
+    if vwapOBTotalSegmentos >= 176 then
+      LineSegment(vwapOBSegmentoInicio[176], vwapOBSegmentoFim[176], vwapOBSegmentoDataInicio[176], vwapOBSegmentoDataFim[176],
+        False, vwapOBSegmentoRotulo[176], vwapOBSegmentoCor[176], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[176], vwapOBSegmentoHoraFim[176]);
+    if vwapOBTotalSegmentos >= 177 then
+      LineSegment(vwapOBSegmentoInicio[177], vwapOBSegmentoFim[177], vwapOBSegmentoDataInicio[177], vwapOBSegmentoDataFim[177],
+        False, vwapOBSegmentoRotulo[177], vwapOBSegmentoCor[177], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[177], vwapOBSegmentoHoraFim[177]);
+    if vwapOBTotalSegmentos >= 178 then
+      LineSegment(vwapOBSegmentoInicio[178], vwapOBSegmentoFim[178], vwapOBSegmentoDataInicio[178], vwapOBSegmentoDataFim[178],
+        False, vwapOBSegmentoRotulo[178], vwapOBSegmentoCor[178], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[178], vwapOBSegmentoHoraFim[178]);
+    if vwapOBTotalSegmentos >= 179 then
+      LineSegment(vwapOBSegmentoInicio[179], vwapOBSegmentoFim[179], vwapOBSegmentoDataInicio[179], vwapOBSegmentoDataFim[179],
+        False, vwapOBSegmentoRotulo[179], vwapOBSegmentoCor[179], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[179], vwapOBSegmentoHoraFim[179]);
+    if vwapOBTotalSegmentos >= 180 then
+      LineSegment(vwapOBSegmentoInicio[180], vwapOBSegmentoFim[180], vwapOBSegmentoDataInicio[180], vwapOBSegmentoDataFim[180],
+        False, vwapOBSegmentoRotulo[180], vwapOBSegmentoCor[180], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[180], vwapOBSegmentoHoraFim[180]);
+    if vwapOBTotalSegmentos >= 181 then
+      LineSegment(vwapOBSegmentoInicio[181], vwapOBSegmentoFim[181], vwapOBSegmentoDataInicio[181], vwapOBSegmentoDataFim[181],
+        False, vwapOBSegmentoRotulo[181], vwapOBSegmentoCor[181], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[181], vwapOBSegmentoHoraFim[181]);
+    if vwapOBTotalSegmentos >= 182 then
+      LineSegment(vwapOBSegmentoInicio[182], vwapOBSegmentoFim[182], vwapOBSegmentoDataInicio[182], vwapOBSegmentoDataFim[182],
+        False, vwapOBSegmentoRotulo[182], vwapOBSegmentoCor[182], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[182], vwapOBSegmentoHoraFim[182]);
+    if vwapOBTotalSegmentos >= 183 then
+      LineSegment(vwapOBSegmentoInicio[183], vwapOBSegmentoFim[183], vwapOBSegmentoDataInicio[183], vwapOBSegmentoDataFim[183],
+        False, vwapOBSegmentoRotulo[183], vwapOBSegmentoCor[183], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[183], vwapOBSegmentoHoraFim[183]);
+    if vwapOBTotalSegmentos >= 184 then
+      LineSegment(vwapOBSegmentoInicio[184], vwapOBSegmentoFim[184], vwapOBSegmentoDataInicio[184], vwapOBSegmentoDataFim[184],
+        False, vwapOBSegmentoRotulo[184], vwapOBSegmentoCor[184], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[184], vwapOBSegmentoHoraFim[184]);
+    if vwapOBTotalSegmentos >= 185 then
+      LineSegment(vwapOBSegmentoInicio[185], vwapOBSegmentoFim[185], vwapOBSegmentoDataInicio[185], vwapOBSegmentoDataFim[185],
+        False, vwapOBSegmentoRotulo[185], vwapOBSegmentoCor[185], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[185], vwapOBSegmentoHoraFim[185]);
+    if vwapOBTotalSegmentos >= 186 then
+      LineSegment(vwapOBSegmentoInicio[186], vwapOBSegmentoFim[186], vwapOBSegmentoDataInicio[186], vwapOBSegmentoDataFim[186],
+        False, vwapOBSegmentoRotulo[186], vwapOBSegmentoCor[186], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[186], vwapOBSegmentoHoraFim[186]);
+    if vwapOBTotalSegmentos >= 187 then
+      LineSegment(vwapOBSegmentoInicio[187], vwapOBSegmentoFim[187], vwapOBSegmentoDataInicio[187], vwapOBSegmentoDataFim[187],
+        False, vwapOBSegmentoRotulo[187], vwapOBSegmentoCor[187], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[187], vwapOBSegmentoHoraFim[187]);
+    if vwapOBTotalSegmentos >= 188 then
+      LineSegment(vwapOBSegmentoInicio[188], vwapOBSegmentoFim[188], vwapOBSegmentoDataInicio[188], vwapOBSegmentoDataFim[188],
+        False, vwapOBSegmentoRotulo[188], vwapOBSegmentoCor[188], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[188], vwapOBSegmentoHoraFim[188]);
+    if vwapOBTotalSegmentos >= 189 then
+      LineSegment(vwapOBSegmentoInicio[189], vwapOBSegmentoFim[189], vwapOBSegmentoDataInicio[189], vwapOBSegmentoDataFim[189],
+        False, vwapOBSegmentoRotulo[189], vwapOBSegmentoCor[189], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[189], vwapOBSegmentoHoraFim[189]);
+    if vwapOBTotalSegmentos >= 190 then
+      LineSegment(vwapOBSegmentoInicio[190], vwapOBSegmentoFim[190], vwapOBSegmentoDataInicio[190], vwapOBSegmentoDataFim[190],
+        False, vwapOBSegmentoRotulo[190], vwapOBSegmentoCor[190], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[190], vwapOBSegmentoHoraFim[190]);
+    if vwapOBTotalSegmentos >= 191 then
+      LineSegment(vwapOBSegmentoInicio[191], vwapOBSegmentoFim[191], vwapOBSegmentoDataInicio[191], vwapOBSegmentoDataFim[191],
+        False, vwapOBSegmentoRotulo[191], vwapOBSegmentoCor[191], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[191], vwapOBSegmentoHoraFim[191]);
+    if vwapOBTotalSegmentos >= 192 then
+      LineSegment(vwapOBSegmentoInicio[192], vwapOBSegmentoFim[192], vwapOBSegmentoDataInicio[192], vwapOBSegmentoDataFim[192],
+        False, vwapOBSegmentoRotulo[192], vwapOBSegmentoCor[192], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[192], vwapOBSegmentoHoraFim[192]);
+    if vwapOBTotalSegmentos >= 193 then
+      LineSegment(vwapOBSegmentoInicio[193], vwapOBSegmentoFim[193], vwapOBSegmentoDataInicio[193], vwapOBSegmentoDataFim[193],
+        False, vwapOBSegmentoRotulo[193], vwapOBSegmentoCor[193], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[193], vwapOBSegmentoHoraFim[193]);
+    if vwapOBTotalSegmentos >= 194 then
+      LineSegment(vwapOBSegmentoInicio[194], vwapOBSegmentoFim[194], vwapOBSegmentoDataInicio[194], vwapOBSegmentoDataFim[194],
+        False, vwapOBSegmentoRotulo[194], vwapOBSegmentoCor[194], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[194], vwapOBSegmentoHoraFim[194]);
+    if vwapOBTotalSegmentos >= 195 then
+      LineSegment(vwapOBSegmentoInicio[195], vwapOBSegmentoFim[195], vwapOBSegmentoDataInicio[195], vwapOBSegmentoDataFim[195],
+        False, vwapOBSegmentoRotulo[195], vwapOBSegmentoCor[195], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[195], vwapOBSegmentoHoraFim[195]);
+    if vwapOBTotalSegmentos >= 196 then
+      LineSegment(vwapOBSegmentoInicio[196], vwapOBSegmentoFim[196], vwapOBSegmentoDataInicio[196], vwapOBSegmentoDataFim[196],
+        False, vwapOBSegmentoRotulo[196], vwapOBSegmentoCor[196], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[196], vwapOBSegmentoHoraFim[196]);
+    if vwapOBTotalSegmentos >= 197 then
+      LineSegment(vwapOBSegmentoInicio[197], vwapOBSegmentoFim[197], vwapOBSegmentoDataInicio[197], vwapOBSegmentoDataFim[197],
+        False, vwapOBSegmentoRotulo[197], vwapOBSegmentoCor[197], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[197], vwapOBSegmentoHoraFim[197]);
+    if vwapOBTotalSegmentos >= 198 then
+      LineSegment(vwapOBSegmentoInicio[198], vwapOBSegmentoFim[198], vwapOBSegmentoDataInicio[198], vwapOBSegmentoDataFim[198],
+        False, vwapOBSegmentoRotulo[198], vwapOBSegmentoCor[198], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[198], vwapOBSegmentoHoraFim[198]);
+    if vwapOBTotalSegmentos >= 199 then
+      LineSegment(vwapOBSegmentoInicio[199], vwapOBSegmentoFim[199], vwapOBSegmentoDataInicio[199], vwapOBSegmentoDataFim[199],
+        False, vwapOBSegmentoRotulo[199], vwapOBSegmentoCor[199], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[199], vwapOBSegmentoHoraFim[199]);
+    if vwapOBTotalSegmentos >= 200 then
+      LineSegment(vwapOBSegmentoInicio[200], vwapOBSegmentoFim[200], vwapOBSegmentoDataInicio[200], vwapOBSegmentoDataFim[200],
+        False, vwapOBSegmentoRotulo[200], vwapOBSegmentoCor[200], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[200], vwapOBSegmentoHoraFim[200]);
+    if vwapOBTotalSegmentos >= 201 then
+      LineSegment(vwapOBSegmentoInicio[201], vwapOBSegmentoFim[201], vwapOBSegmentoDataInicio[201], vwapOBSegmentoDataFim[201],
+        False, vwapOBSegmentoRotulo[201], vwapOBSegmentoCor[201], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[201], vwapOBSegmentoHoraFim[201]);
+    if vwapOBTotalSegmentos >= 202 then
+      LineSegment(vwapOBSegmentoInicio[202], vwapOBSegmentoFim[202], vwapOBSegmentoDataInicio[202], vwapOBSegmentoDataFim[202],
+        False, vwapOBSegmentoRotulo[202], vwapOBSegmentoCor[202], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[202], vwapOBSegmentoHoraFim[202]);
+    if vwapOBTotalSegmentos >= 203 then
+      LineSegment(vwapOBSegmentoInicio[203], vwapOBSegmentoFim[203], vwapOBSegmentoDataInicio[203], vwapOBSegmentoDataFim[203],
+        False, vwapOBSegmentoRotulo[203], vwapOBSegmentoCor[203], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[203], vwapOBSegmentoHoraFim[203]);
+    if vwapOBTotalSegmentos >= 204 then
+      LineSegment(vwapOBSegmentoInicio[204], vwapOBSegmentoFim[204], vwapOBSegmentoDataInicio[204], vwapOBSegmentoDataFim[204],
+        False, vwapOBSegmentoRotulo[204], vwapOBSegmentoCor[204], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[204], vwapOBSegmentoHoraFim[204]);
+    if vwapOBTotalSegmentos >= 205 then
+      LineSegment(vwapOBSegmentoInicio[205], vwapOBSegmentoFim[205], vwapOBSegmentoDataInicio[205], vwapOBSegmentoDataFim[205],
+        False, vwapOBSegmentoRotulo[205], vwapOBSegmentoCor[205], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[205], vwapOBSegmentoHoraFim[205]);
+    if vwapOBTotalSegmentos >= 206 then
+      LineSegment(vwapOBSegmentoInicio[206], vwapOBSegmentoFim[206], vwapOBSegmentoDataInicio[206], vwapOBSegmentoDataFim[206],
+        False, vwapOBSegmentoRotulo[206], vwapOBSegmentoCor[206], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[206], vwapOBSegmentoHoraFim[206]);
+    if vwapOBTotalSegmentos >= 207 then
+      LineSegment(vwapOBSegmentoInicio[207], vwapOBSegmentoFim[207], vwapOBSegmentoDataInicio[207], vwapOBSegmentoDataFim[207],
+        False, vwapOBSegmentoRotulo[207], vwapOBSegmentoCor[207], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[207], vwapOBSegmentoHoraFim[207]);
+    if vwapOBTotalSegmentos >= 208 then
+      LineSegment(vwapOBSegmentoInicio[208], vwapOBSegmentoFim[208], vwapOBSegmentoDataInicio[208], vwapOBSegmentoDataFim[208],
+        False, vwapOBSegmentoRotulo[208], vwapOBSegmentoCor[208], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[208], vwapOBSegmentoHoraFim[208]);
+    if vwapOBTotalSegmentos >= 209 then
+      LineSegment(vwapOBSegmentoInicio[209], vwapOBSegmentoFim[209], vwapOBSegmentoDataInicio[209], vwapOBSegmentoDataFim[209],
+        False, vwapOBSegmentoRotulo[209], vwapOBSegmentoCor[209], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[209], vwapOBSegmentoHoraFim[209]);
+    if vwapOBTotalSegmentos >= 210 then
+      LineSegment(vwapOBSegmentoInicio[210], vwapOBSegmentoFim[210], vwapOBSegmentoDataInicio[210], vwapOBSegmentoDataFim[210],
+        False, vwapOBSegmentoRotulo[210], vwapOBSegmentoCor[210], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[210], vwapOBSegmentoHoraFim[210]);
+    if vwapOBTotalSegmentos >= 211 then
+      LineSegment(vwapOBSegmentoInicio[211], vwapOBSegmentoFim[211], vwapOBSegmentoDataInicio[211], vwapOBSegmentoDataFim[211],
+        False, vwapOBSegmentoRotulo[211], vwapOBSegmentoCor[211], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[211], vwapOBSegmentoHoraFim[211]);
+    if vwapOBTotalSegmentos >= 212 then
+      LineSegment(vwapOBSegmentoInicio[212], vwapOBSegmentoFim[212], vwapOBSegmentoDataInicio[212], vwapOBSegmentoDataFim[212],
+        False, vwapOBSegmentoRotulo[212], vwapOBSegmentoCor[212], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[212], vwapOBSegmentoHoraFim[212]);
+    if vwapOBTotalSegmentos >= 213 then
+      LineSegment(vwapOBSegmentoInicio[213], vwapOBSegmentoFim[213], vwapOBSegmentoDataInicio[213], vwapOBSegmentoDataFim[213],
+        False, vwapOBSegmentoRotulo[213], vwapOBSegmentoCor[213], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[213], vwapOBSegmentoHoraFim[213]);
+    if vwapOBTotalSegmentos >= 214 then
+      LineSegment(vwapOBSegmentoInicio[214], vwapOBSegmentoFim[214], vwapOBSegmentoDataInicio[214], vwapOBSegmentoDataFim[214],
+        False, vwapOBSegmentoRotulo[214], vwapOBSegmentoCor[214], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[214], vwapOBSegmentoHoraFim[214]);
+    if vwapOBTotalSegmentos >= 215 then
+      LineSegment(vwapOBSegmentoInicio[215], vwapOBSegmentoFim[215], vwapOBSegmentoDataInicio[215], vwapOBSegmentoDataFim[215],
+        False, vwapOBSegmentoRotulo[215], vwapOBSegmentoCor[215], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[215], vwapOBSegmentoHoraFim[215]);
+    if vwapOBTotalSegmentos >= 216 then
+      LineSegment(vwapOBSegmentoInicio[216], vwapOBSegmentoFim[216], vwapOBSegmentoDataInicio[216], vwapOBSegmentoDataFim[216],
+        False, vwapOBSegmentoRotulo[216], vwapOBSegmentoCor[216], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[216], vwapOBSegmentoHoraFim[216]);
+    if vwapOBTotalSegmentos >= 217 then
+      LineSegment(vwapOBSegmentoInicio[217], vwapOBSegmentoFim[217], vwapOBSegmentoDataInicio[217], vwapOBSegmentoDataFim[217],
+        False, vwapOBSegmentoRotulo[217], vwapOBSegmentoCor[217], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[217], vwapOBSegmentoHoraFim[217]);
+    if vwapOBTotalSegmentos >= 218 then
+      LineSegment(vwapOBSegmentoInicio[218], vwapOBSegmentoFim[218], vwapOBSegmentoDataInicio[218], vwapOBSegmentoDataFim[218],
+        False, vwapOBSegmentoRotulo[218], vwapOBSegmentoCor[218], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[218], vwapOBSegmentoHoraFim[218]);
+    if vwapOBTotalSegmentos >= 219 then
+      LineSegment(vwapOBSegmentoInicio[219], vwapOBSegmentoFim[219], vwapOBSegmentoDataInicio[219], vwapOBSegmentoDataFim[219],
+        False, vwapOBSegmentoRotulo[219], vwapOBSegmentoCor[219], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[219], vwapOBSegmentoHoraFim[219]);
+    if vwapOBTotalSegmentos >= 220 then
+      LineSegment(vwapOBSegmentoInicio[220], vwapOBSegmentoFim[220], vwapOBSegmentoDataInicio[220], vwapOBSegmentoDataFim[220],
+        False, vwapOBSegmentoRotulo[220], vwapOBSegmentoCor[220], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[220], vwapOBSegmentoHoraFim[220]);
+    if vwapOBTotalSegmentos >= 221 then
+      LineSegment(vwapOBSegmentoInicio[221], vwapOBSegmentoFim[221], vwapOBSegmentoDataInicio[221], vwapOBSegmentoDataFim[221],
+        False, vwapOBSegmentoRotulo[221], vwapOBSegmentoCor[221], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[221], vwapOBSegmentoHoraFim[221]);
+    if vwapOBTotalSegmentos >= 222 then
+      LineSegment(vwapOBSegmentoInicio[222], vwapOBSegmentoFim[222], vwapOBSegmentoDataInicio[222], vwapOBSegmentoDataFim[222],
+        False, vwapOBSegmentoRotulo[222], vwapOBSegmentoCor[222], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[222], vwapOBSegmentoHoraFim[222]);
+    if vwapOBTotalSegmentos >= 223 then
+      LineSegment(vwapOBSegmentoInicio[223], vwapOBSegmentoFim[223], vwapOBSegmentoDataInicio[223], vwapOBSegmentoDataFim[223],
+        False, vwapOBSegmentoRotulo[223], vwapOBSegmentoCor[223], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[223], vwapOBSegmentoHoraFim[223]);
+    if vwapOBTotalSegmentos >= 224 then
+      LineSegment(vwapOBSegmentoInicio[224], vwapOBSegmentoFim[224], vwapOBSegmentoDataInicio[224], vwapOBSegmentoDataFim[224],
+        False, vwapOBSegmentoRotulo[224], vwapOBSegmentoCor[224], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[224], vwapOBSegmentoHoraFim[224]);
+    if vwapOBTotalSegmentos >= 225 then
+      LineSegment(vwapOBSegmentoInicio[225], vwapOBSegmentoFim[225], vwapOBSegmentoDataInicio[225], vwapOBSegmentoDataFim[225],
+        False, vwapOBSegmentoRotulo[225], vwapOBSegmentoCor[225], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[225], vwapOBSegmentoHoraFim[225]);
+    if vwapOBTotalSegmentos >= 226 then
+      LineSegment(vwapOBSegmentoInicio[226], vwapOBSegmentoFim[226], vwapOBSegmentoDataInicio[226], vwapOBSegmentoDataFim[226],
+        False, vwapOBSegmentoRotulo[226], vwapOBSegmentoCor[226], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[226], vwapOBSegmentoHoraFim[226]);
+    if vwapOBTotalSegmentos >= 227 then
+      LineSegment(vwapOBSegmentoInicio[227], vwapOBSegmentoFim[227], vwapOBSegmentoDataInicio[227], vwapOBSegmentoDataFim[227],
+        False, vwapOBSegmentoRotulo[227], vwapOBSegmentoCor[227], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[227], vwapOBSegmentoHoraFim[227]);
+    if vwapOBTotalSegmentos >= 228 then
+      LineSegment(vwapOBSegmentoInicio[228], vwapOBSegmentoFim[228], vwapOBSegmentoDataInicio[228], vwapOBSegmentoDataFim[228],
+        False, vwapOBSegmentoRotulo[228], vwapOBSegmentoCor[228], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[228], vwapOBSegmentoHoraFim[228]);
+    if vwapOBTotalSegmentos >= 229 then
+      LineSegment(vwapOBSegmentoInicio[229], vwapOBSegmentoFim[229], vwapOBSegmentoDataInicio[229], vwapOBSegmentoDataFim[229],
+        False, vwapOBSegmentoRotulo[229], vwapOBSegmentoCor[229], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[229], vwapOBSegmentoHoraFim[229]);
+    if vwapOBTotalSegmentos >= 230 then
+      LineSegment(vwapOBSegmentoInicio[230], vwapOBSegmentoFim[230], vwapOBSegmentoDataInicio[230], vwapOBSegmentoDataFim[230],
+        False, vwapOBSegmentoRotulo[230], vwapOBSegmentoCor[230], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[230], vwapOBSegmentoHoraFim[230]);
+    if vwapOBTotalSegmentos >= 231 then
+      LineSegment(vwapOBSegmentoInicio[231], vwapOBSegmentoFim[231], vwapOBSegmentoDataInicio[231], vwapOBSegmentoDataFim[231],
+        False, vwapOBSegmentoRotulo[231], vwapOBSegmentoCor[231], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[231], vwapOBSegmentoHoraFim[231]);
+    if vwapOBTotalSegmentos >= 232 then
+      LineSegment(vwapOBSegmentoInicio[232], vwapOBSegmentoFim[232], vwapOBSegmentoDataInicio[232], vwapOBSegmentoDataFim[232],
+        False, vwapOBSegmentoRotulo[232], vwapOBSegmentoCor[232], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[232], vwapOBSegmentoHoraFim[232]);
+    if vwapOBTotalSegmentos >= 233 then
+      LineSegment(vwapOBSegmentoInicio[233], vwapOBSegmentoFim[233], vwapOBSegmentoDataInicio[233], vwapOBSegmentoDataFim[233],
+        False, vwapOBSegmentoRotulo[233], vwapOBSegmentoCor[233], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[233], vwapOBSegmentoHoraFim[233]);
+    if vwapOBTotalSegmentos >= 234 then
+      LineSegment(vwapOBSegmentoInicio[234], vwapOBSegmentoFim[234], vwapOBSegmentoDataInicio[234], vwapOBSegmentoDataFim[234],
+        False, vwapOBSegmentoRotulo[234], vwapOBSegmentoCor[234], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[234], vwapOBSegmentoHoraFim[234]);
+    if vwapOBTotalSegmentos >= 235 then
+      LineSegment(vwapOBSegmentoInicio[235], vwapOBSegmentoFim[235], vwapOBSegmentoDataInicio[235], vwapOBSegmentoDataFim[235],
+        False, vwapOBSegmentoRotulo[235], vwapOBSegmentoCor[235], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[235], vwapOBSegmentoHoraFim[235]);
+    if vwapOBTotalSegmentos >= 236 then
+      LineSegment(vwapOBSegmentoInicio[236], vwapOBSegmentoFim[236], vwapOBSegmentoDataInicio[236], vwapOBSegmentoDataFim[236],
+        False, vwapOBSegmentoRotulo[236], vwapOBSegmentoCor[236], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[236], vwapOBSegmentoHoraFim[236]);
+    if vwapOBTotalSegmentos >= 237 then
+      LineSegment(vwapOBSegmentoInicio[237], vwapOBSegmentoFim[237], vwapOBSegmentoDataInicio[237], vwapOBSegmentoDataFim[237],
+        False, vwapOBSegmentoRotulo[237], vwapOBSegmentoCor[237], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[237], vwapOBSegmentoHoraFim[237]);
+    if vwapOBTotalSegmentos >= 238 then
+      LineSegment(vwapOBSegmentoInicio[238], vwapOBSegmentoFim[238], vwapOBSegmentoDataInicio[238], vwapOBSegmentoDataFim[238],
+        False, vwapOBSegmentoRotulo[238], vwapOBSegmentoCor[238], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[238], vwapOBSegmentoHoraFim[238]);
+    if vwapOBTotalSegmentos >= 239 then
+      LineSegment(vwapOBSegmentoInicio[239], vwapOBSegmentoFim[239], vwapOBSegmentoDataInicio[239], vwapOBSegmentoDataFim[239],
+        False, vwapOBSegmentoRotulo[239], vwapOBSegmentoCor[239], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[239], vwapOBSegmentoHoraFim[239]);
+    if vwapOBTotalSegmentos >= 240 then
+      LineSegment(vwapOBSegmentoInicio[240], vwapOBSegmentoFim[240], vwapOBSegmentoDataInicio[240], vwapOBSegmentoDataFim[240],
+        False, vwapOBSegmentoRotulo[240], vwapOBSegmentoCor[240], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[240], vwapOBSegmentoHoraFim[240]);
+    if vwapOBTotalSegmentos >= 241 then
+      LineSegment(vwapOBSegmentoInicio[241], vwapOBSegmentoFim[241], vwapOBSegmentoDataInicio[241], vwapOBSegmentoDataFim[241],
+        False, vwapOBSegmentoRotulo[241], vwapOBSegmentoCor[241], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[241], vwapOBSegmentoHoraFim[241]);
+    if vwapOBTotalSegmentos >= 242 then
+      LineSegment(vwapOBSegmentoInicio[242], vwapOBSegmentoFim[242], vwapOBSegmentoDataInicio[242], vwapOBSegmentoDataFim[242],
+        False, vwapOBSegmentoRotulo[242], vwapOBSegmentoCor[242], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[242], vwapOBSegmentoHoraFim[242]);
+    if vwapOBTotalSegmentos >= 243 then
+      LineSegment(vwapOBSegmentoInicio[243], vwapOBSegmentoFim[243], vwapOBSegmentoDataInicio[243], vwapOBSegmentoDataFim[243],
+        False, vwapOBSegmentoRotulo[243], vwapOBSegmentoCor[243], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[243], vwapOBSegmentoHoraFim[243]);
+    if vwapOBTotalSegmentos >= 244 then
+      LineSegment(vwapOBSegmentoInicio[244], vwapOBSegmentoFim[244], vwapOBSegmentoDataInicio[244], vwapOBSegmentoDataFim[244],
+        False, vwapOBSegmentoRotulo[244], vwapOBSegmentoCor[244], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[244], vwapOBSegmentoHoraFim[244]);
+    if vwapOBTotalSegmentos >= 245 then
+      LineSegment(vwapOBSegmentoInicio[245], vwapOBSegmentoFim[245], vwapOBSegmentoDataInicio[245], vwapOBSegmentoDataFim[245],
+        False, vwapOBSegmentoRotulo[245], vwapOBSegmentoCor[245], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[245], vwapOBSegmentoHoraFim[245]);
+    if vwapOBTotalSegmentos >= 246 then
+      LineSegment(vwapOBSegmentoInicio[246], vwapOBSegmentoFim[246], vwapOBSegmentoDataInicio[246], vwapOBSegmentoDataFim[246],
+        False, vwapOBSegmentoRotulo[246], vwapOBSegmentoCor[246], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[246], vwapOBSegmentoHoraFim[246]);
+    if vwapOBTotalSegmentos >= 247 then
+      LineSegment(vwapOBSegmentoInicio[247], vwapOBSegmentoFim[247], vwapOBSegmentoDataInicio[247], vwapOBSegmentoDataFim[247],
+        False, vwapOBSegmentoRotulo[247], vwapOBSegmentoCor[247], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[247], vwapOBSegmentoHoraFim[247]);
+    if vwapOBTotalSegmentos >= 248 then
+      LineSegment(vwapOBSegmentoInicio[248], vwapOBSegmentoFim[248], vwapOBSegmentoDataInicio[248], vwapOBSegmentoDataFim[248],
+        False, vwapOBSegmentoRotulo[248], vwapOBSegmentoCor[248], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[248], vwapOBSegmentoHoraFim[248]);
+    if vwapOBTotalSegmentos >= 249 then
+      LineSegment(vwapOBSegmentoInicio[249], vwapOBSegmentoFim[249], vwapOBSegmentoDataInicio[249], vwapOBSegmentoDataFim[249],
+        False, vwapOBSegmentoRotulo[249], vwapOBSegmentoCor[249], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[249], vwapOBSegmentoHoraFim[249]);
+    if vwapOBTotalSegmentos >= 250 then
+      LineSegment(vwapOBSegmentoInicio[250], vwapOBSegmentoFim[250], vwapOBSegmentoDataInicio[250], vwapOBSegmentoDataFim[250],
+        False, vwapOBSegmentoRotulo[250], vwapOBSegmentoCor[250], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[250], vwapOBSegmentoHoraFim[250]);
+    if vwapOBTotalSegmentos >= 251 then
+      LineSegment(vwapOBSegmentoInicio[251], vwapOBSegmentoFim[251], vwapOBSegmentoDataInicio[251], vwapOBSegmentoDataFim[251],
+        False, vwapOBSegmentoRotulo[251], vwapOBSegmentoCor[251], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[251], vwapOBSegmentoHoraFim[251]);
+    if vwapOBTotalSegmentos >= 252 then
+      LineSegment(vwapOBSegmentoInicio[252], vwapOBSegmentoFim[252], vwapOBSegmentoDataInicio[252], vwapOBSegmentoDataFim[252],
+        False, vwapOBSegmentoRotulo[252], vwapOBSegmentoCor[252], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[252], vwapOBSegmentoHoraFim[252]);
+    if vwapOBTotalSegmentos >= 253 then
+      LineSegment(vwapOBSegmentoInicio[253], vwapOBSegmentoFim[253], vwapOBSegmentoDataInicio[253], vwapOBSegmentoDataFim[253],
+        False, vwapOBSegmentoRotulo[253], vwapOBSegmentoCor[253], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[253], vwapOBSegmentoHoraFim[253]);
+    if vwapOBTotalSegmentos >= 254 then
+      LineSegment(vwapOBSegmentoInicio[254], vwapOBSegmentoFim[254], vwapOBSegmentoDataInicio[254], vwapOBSegmentoDataFim[254],
+        False, vwapOBSegmentoRotulo[254], vwapOBSegmentoCor[254], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[254], vwapOBSegmentoHoraFim[254]);
+    if vwapOBTotalSegmentos >= 255 then
+      LineSegment(vwapOBSegmentoInicio[255], vwapOBSegmentoFim[255], vwapOBSegmentoDataInicio[255], vwapOBSegmentoDataFim[255],
+        False, vwapOBSegmentoRotulo[255], vwapOBSegmentoCor[255], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[255], vwapOBSegmentoHoraFim[255]);
+    if vwapOBTotalSegmentos >= 256 then
+      LineSegment(vwapOBSegmentoInicio[256], vwapOBSegmentoFim[256], vwapOBSegmentoDataInicio[256], vwapOBSegmentoDataFim[256],
+        False, vwapOBSegmentoRotulo[256], vwapOBSegmentoCor[256], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[256], vwapOBSegmentoHoraFim[256]);
+    if vwapOBTotalSegmentos >= 257 then
+      LineSegment(vwapOBSegmentoInicio[257], vwapOBSegmentoFim[257], vwapOBSegmentoDataInicio[257], vwapOBSegmentoDataFim[257],
+        False, vwapOBSegmentoRotulo[257], vwapOBSegmentoCor[257], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[257], vwapOBSegmentoHoraFim[257]);
+    if vwapOBTotalSegmentos >= 258 then
+      LineSegment(vwapOBSegmentoInicio[258], vwapOBSegmentoFim[258], vwapOBSegmentoDataInicio[258], vwapOBSegmentoDataFim[258],
+        False, vwapOBSegmentoRotulo[258], vwapOBSegmentoCor[258], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[258], vwapOBSegmentoHoraFim[258]);
+    if vwapOBTotalSegmentos >= 259 then
+      LineSegment(vwapOBSegmentoInicio[259], vwapOBSegmentoFim[259], vwapOBSegmentoDataInicio[259], vwapOBSegmentoDataFim[259],
+        False, vwapOBSegmentoRotulo[259], vwapOBSegmentoCor[259], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[259], vwapOBSegmentoHoraFim[259]);
+    if vwapOBTotalSegmentos >= 260 then
+      LineSegment(vwapOBSegmentoInicio[260], vwapOBSegmentoFim[260], vwapOBSegmentoDataInicio[260], vwapOBSegmentoDataFim[260],
+        False, vwapOBSegmentoRotulo[260], vwapOBSegmentoCor[260], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[260], vwapOBSegmentoHoraFim[260]);
+    if vwapOBTotalSegmentos >= 261 then
+      LineSegment(vwapOBSegmentoInicio[261], vwapOBSegmentoFim[261], vwapOBSegmentoDataInicio[261], vwapOBSegmentoDataFim[261],
+        False, vwapOBSegmentoRotulo[261], vwapOBSegmentoCor[261], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[261], vwapOBSegmentoHoraFim[261]);
+    if vwapOBTotalSegmentos >= 262 then
+      LineSegment(vwapOBSegmentoInicio[262], vwapOBSegmentoFim[262], vwapOBSegmentoDataInicio[262], vwapOBSegmentoDataFim[262],
+        False, vwapOBSegmentoRotulo[262], vwapOBSegmentoCor[262], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[262], vwapOBSegmentoHoraFim[262]);
+    if vwapOBTotalSegmentos >= 263 then
+      LineSegment(vwapOBSegmentoInicio[263], vwapOBSegmentoFim[263], vwapOBSegmentoDataInicio[263], vwapOBSegmentoDataFim[263],
+        False, vwapOBSegmentoRotulo[263], vwapOBSegmentoCor[263], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[263], vwapOBSegmentoHoraFim[263]);
+    if vwapOBTotalSegmentos >= 264 then
+      LineSegment(vwapOBSegmentoInicio[264], vwapOBSegmentoFim[264], vwapOBSegmentoDataInicio[264], vwapOBSegmentoDataFim[264],
+        False, vwapOBSegmentoRotulo[264], vwapOBSegmentoCor[264], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[264], vwapOBSegmentoHoraFim[264]);
+    if vwapOBTotalSegmentos >= 265 then
+      LineSegment(vwapOBSegmentoInicio[265], vwapOBSegmentoFim[265], vwapOBSegmentoDataInicio[265], vwapOBSegmentoDataFim[265],
+        False, vwapOBSegmentoRotulo[265], vwapOBSegmentoCor[265], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[265], vwapOBSegmentoHoraFim[265]);
+    if vwapOBTotalSegmentos >= 266 then
+      LineSegment(vwapOBSegmentoInicio[266], vwapOBSegmentoFim[266], vwapOBSegmentoDataInicio[266], vwapOBSegmentoDataFim[266],
+        False, vwapOBSegmentoRotulo[266], vwapOBSegmentoCor[266], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[266], vwapOBSegmentoHoraFim[266]);
+    if vwapOBTotalSegmentos >= 267 then
+      LineSegment(vwapOBSegmentoInicio[267], vwapOBSegmentoFim[267], vwapOBSegmentoDataInicio[267], vwapOBSegmentoDataFim[267],
+        False, vwapOBSegmentoRotulo[267], vwapOBSegmentoCor[267], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[267], vwapOBSegmentoHoraFim[267]);
+    if vwapOBTotalSegmentos >= 268 then
+      LineSegment(vwapOBSegmentoInicio[268], vwapOBSegmentoFim[268], vwapOBSegmentoDataInicio[268], vwapOBSegmentoDataFim[268],
+        False, vwapOBSegmentoRotulo[268], vwapOBSegmentoCor[268], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[268], vwapOBSegmentoHoraFim[268]);
+    if vwapOBTotalSegmentos >= 269 then
+      LineSegment(vwapOBSegmentoInicio[269], vwapOBSegmentoFim[269], vwapOBSegmentoDataInicio[269], vwapOBSegmentoDataFim[269],
+        False, vwapOBSegmentoRotulo[269], vwapOBSegmentoCor[269], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[269], vwapOBSegmentoHoraFim[269]);
+    if vwapOBTotalSegmentos >= 270 then
+      LineSegment(vwapOBSegmentoInicio[270], vwapOBSegmentoFim[270], vwapOBSegmentoDataInicio[270], vwapOBSegmentoDataFim[270],
+        False, vwapOBSegmentoRotulo[270], vwapOBSegmentoCor[270], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[270], vwapOBSegmentoHoraFim[270]);
+    if vwapOBTotalSegmentos >= 271 then
+      LineSegment(vwapOBSegmentoInicio[271], vwapOBSegmentoFim[271], vwapOBSegmentoDataInicio[271], vwapOBSegmentoDataFim[271],
+        False, vwapOBSegmentoRotulo[271], vwapOBSegmentoCor[271], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[271], vwapOBSegmentoHoraFim[271]);
+    if vwapOBTotalSegmentos >= 272 then
+      LineSegment(vwapOBSegmentoInicio[272], vwapOBSegmentoFim[272], vwapOBSegmentoDataInicio[272], vwapOBSegmentoDataFim[272],
+        False, vwapOBSegmentoRotulo[272], vwapOBSegmentoCor[272], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[272], vwapOBSegmentoHoraFim[272]);
+    if vwapOBTotalSegmentos >= 273 then
+      LineSegment(vwapOBSegmentoInicio[273], vwapOBSegmentoFim[273], vwapOBSegmentoDataInicio[273], vwapOBSegmentoDataFim[273],
+        False, vwapOBSegmentoRotulo[273], vwapOBSegmentoCor[273], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[273], vwapOBSegmentoHoraFim[273]);
+    if vwapOBTotalSegmentos >= 274 then
+      LineSegment(vwapOBSegmentoInicio[274], vwapOBSegmentoFim[274], vwapOBSegmentoDataInicio[274], vwapOBSegmentoDataFim[274],
+        False, vwapOBSegmentoRotulo[274], vwapOBSegmentoCor[274], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[274], vwapOBSegmentoHoraFim[274]);
+    if vwapOBTotalSegmentos >= 275 then
+      LineSegment(vwapOBSegmentoInicio[275], vwapOBSegmentoFim[275], vwapOBSegmentoDataInicio[275], vwapOBSegmentoDataFim[275],
+        False, vwapOBSegmentoRotulo[275], vwapOBSegmentoCor[275], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[275], vwapOBSegmentoHoraFim[275]);
+    if vwapOBTotalSegmentos >= 276 then
+      LineSegment(vwapOBSegmentoInicio[276], vwapOBSegmentoFim[276], vwapOBSegmentoDataInicio[276], vwapOBSegmentoDataFim[276],
+        False, vwapOBSegmentoRotulo[276], vwapOBSegmentoCor[276], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[276], vwapOBSegmentoHoraFim[276]);
+    if vwapOBTotalSegmentos >= 277 then
+      LineSegment(vwapOBSegmentoInicio[277], vwapOBSegmentoFim[277], vwapOBSegmentoDataInicio[277], vwapOBSegmentoDataFim[277],
+        False, vwapOBSegmentoRotulo[277], vwapOBSegmentoCor[277], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[277], vwapOBSegmentoHoraFim[277]);
+    if vwapOBTotalSegmentos >= 278 then
+      LineSegment(vwapOBSegmentoInicio[278], vwapOBSegmentoFim[278], vwapOBSegmentoDataInicio[278], vwapOBSegmentoDataFim[278],
+        False, vwapOBSegmentoRotulo[278], vwapOBSegmentoCor[278], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[278], vwapOBSegmentoHoraFim[278]);
+    if vwapOBTotalSegmentos >= 279 then
+      LineSegment(vwapOBSegmentoInicio[279], vwapOBSegmentoFim[279], vwapOBSegmentoDataInicio[279], vwapOBSegmentoDataFim[279],
+        False, vwapOBSegmentoRotulo[279], vwapOBSegmentoCor[279], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[279], vwapOBSegmentoHoraFim[279]);
+    if vwapOBTotalSegmentos >= 280 then
+      LineSegment(vwapOBSegmentoInicio[280], vwapOBSegmentoFim[280], vwapOBSegmentoDataInicio[280], vwapOBSegmentoDataFim[280],
+        False, vwapOBSegmentoRotulo[280], vwapOBSegmentoCor[280], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[280], vwapOBSegmentoHoraFim[280]);
+    if vwapOBTotalSegmentos >= 281 then
+      LineSegment(vwapOBSegmentoInicio[281], vwapOBSegmentoFim[281], vwapOBSegmentoDataInicio[281], vwapOBSegmentoDataFim[281],
+        False, vwapOBSegmentoRotulo[281], vwapOBSegmentoCor[281], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[281], vwapOBSegmentoHoraFim[281]);
+    if vwapOBTotalSegmentos >= 282 then
+      LineSegment(vwapOBSegmentoInicio[282], vwapOBSegmentoFim[282], vwapOBSegmentoDataInicio[282], vwapOBSegmentoDataFim[282],
+        False, vwapOBSegmentoRotulo[282], vwapOBSegmentoCor[282], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[282], vwapOBSegmentoHoraFim[282]);
+    if vwapOBTotalSegmentos >= 283 then
+      LineSegment(vwapOBSegmentoInicio[283], vwapOBSegmentoFim[283], vwapOBSegmentoDataInicio[283], vwapOBSegmentoDataFim[283],
+        False, vwapOBSegmentoRotulo[283], vwapOBSegmentoCor[283], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[283], vwapOBSegmentoHoraFim[283]);
+    if vwapOBTotalSegmentos >= 284 then
+      LineSegment(vwapOBSegmentoInicio[284], vwapOBSegmentoFim[284], vwapOBSegmentoDataInicio[284], vwapOBSegmentoDataFim[284],
+        False, vwapOBSegmentoRotulo[284], vwapOBSegmentoCor[284], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[284], vwapOBSegmentoHoraFim[284]);
+    if vwapOBTotalSegmentos >= 285 then
+      LineSegment(vwapOBSegmentoInicio[285], vwapOBSegmentoFim[285], vwapOBSegmentoDataInicio[285], vwapOBSegmentoDataFim[285],
+        False, vwapOBSegmentoRotulo[285], vwapOBSegmentoCor[285], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[285], vwapOBSegmentoHoraFim[285]);
+    if vwapOBTotalSegmentos >= 286 then
+      LineSegment(vwapOBSegmentoInicio[286], vwapOBSegmentoFim[286], vwapOBSegmentoDataInicio[286], vwapOBSegmentoDataFim[286],
+        False, vwapOBSegmentoRotulo[286], vwapOBSegmentoCor[286], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[286], vwapOBSegmentoHoraFim[286]);
+    if vwapOBTotalSegmentos >= 287 then
+      LineSegment(vwapOBSegmentoInicio[287], vwapOBSegmentoFim[287], vwapOBSegmentoDataInicio[287], vwapOBSegmentoDataFim[287],
+        False, vwapOBSegmentoRotulo[287], vwapOBSegmentoCor[287], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[287], vwapOBSegmentoHoraFim[287]);
+    if vwapOBTotalSegmentos >= 288 then
+      LineSegment(vwapOBSegmentoInicio[288], vwapOBSegmentoFim[288], vwapOBSegmentoDataInicio[288], vwapOBSegmentoDataFim[288],
+        False, vwapOBSegmentoRotulo[288], vwapOBSegmentoCor[288], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[288], vwapOBSegmentoHoraFim[288]);
+    if vwapOBTotalSegmentos >= 289 then
+      LineSegment(vwapOBSegmentoInicio[289], vwapOBSegmentoFim[289], vwapOBSegmentoDataInicio[289], vwapOBSegmentoDataFim[289],
+        False, vwapOBSegmentoRotulo[289], vwapOBSegmentoCor[289], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[289], vwapOBSegmentoHoraFim[289]);
+    if vwapOBTotalSegmentos >= 290 then
+      LineSegment(vwapOBSegmentoInicio[290], vwapOBSegmentoFim[290], vwapOBSegmentoDataInicio[290], vwapOBSegmentoDataFim[290],
+        False, vwapOBSegmentoRotulo[290], vwapOBSegmentoCor[290], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[290], vwapOBSegmentoHoraFim[290]);
+    if vwapOBTotalSegmentos >= 291 then
+      LineSegment(vwapOBSegmentoInicio[291], vwapOBSegmentoFim[291], vwapOBSegmentoDataInicio[291], vwapOBSegmentoDataFim[291],
+        False, vwapOBSegmentoRotulo[291], vwapOBSegmentoCor[291], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[291], vwapOBSegmentoHoraFim[291]);
+    if vwapOBTotalSegmentos >= 292 then
+      LineSegment(vwapOBSegmentoInicio[292], vwapOBSegmentoFim[292], vwapOBSegmentoDataInicio[292], vwapOBSegmentoDataFim[292],
+        False, vwapOBSegmentoRotulo[292], vwapOBSegmentoCor[292], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[292], vwapOBSegmentoHoraFim[292]);
+    if vwapOBTotalSegmentos >= 293 then
+      LineSegment(vwapOBSegmentoInicio[293], vwapOBSegmentoFim[293], vwapOBSegmentoDataInicio[293], vwapOBSegmentoDataFim[293],
+        False, vwapOBSegmentoRotulo[293], vwapOBSegmentoCor[293], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[293], vwapOBSegmentoHoraFim[293]);
+    if vwapOBTotalSegmentos >= 294 then
+      LineSegment(vwapOBSegmentoInicio[294], vwapOBSegmentoFim[294], vwapOBSegmentoDataInicio[294], vwapOBSegmentoDataFim[294],
+        False, vwapOBSegmentoRotulo[294], vwapOBSegmentoCor[294], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[294], vwapOBSegmentoHoraFim[294]);
+    if vwapOBTotalSegmentos >= 295 then
+      LineSegment(vwapOBSegmentoInicio[295], vwapOBSegmentoFim[295], vwapOBSegmentoDataInicio[295], vwapOBSegmentoDataFim[295],
+        False, vwapOBSegmentoRotulo[295], vwapOBSegmentoCor[295], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[295], vwapOBSegmentoHoraFim[295]);
+    if vwapOBTotalSegmentos >= 296 then
+      LineSegment(vwapOBSegmentoInicio[296], vwapOBSegmentoFim[296], vwapOBSegmentoDataInicio[296], vwapOBSegmentoDataFim[296],
+        False, vwapOBSegmentoRotulo[296], vwapOBSegmentoCor[296], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[296], vwapOBSegmentoHoraFim[296]);
+    if vwapOBTotalSegmentos >= 297 then
+      LineSegment(vwapOBSegmentoInicio[297], vwapOBSegmentoFim[297], vwapOBSegmentoDataInicio[297], vwapOBSegmentoDataFim[297],
+        False, vwapOBSegmentoRotulo[297], vwapOBSegmentoCor[297], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[297], vwapOBSegmentoHoraFim[297]);
+    if vwapOBTotalSegmentos >= 298 then
+      LineSegment(vwapOBSegmentoInicio[298], vwapOBSegmentoFim[298], vwapOBSegmentoDataInicio[298], vwapOBSegmentoDataFim[298],
+        False, vwapOBSegmentoRotulo[298], vwapOBSegmentoCor[298], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[298], vwapOBSegmentoHoraFim[298]);
+    if vwapOBTotalSegmentos >= 299 then
+      LineSegment(vwapOBSegmentoInicio[299], vwapOBSegmentoFim[299], vwapOBSegmentoDataInicio[299], vwapOBSegmentoDataFim[299],
+        False, vwapOBSegmentoRotulo[299], vwapOBSegmentoCor[299], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[299], vwapOBSegmentoHoraFim[299]);
+    if vwapOBTotalSegmentos >= 300 then
+      LineSegment(vwapOBSegmentoInicio[300], vwapOBSegmentoFim[300], vwapOBSegmentoDataInicio[300], vwapOBSegmentoDataFim[300],
+        False, vwapOBSegmentoRotulo[300], vwapOBSegmentoCor[300], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[300], vwapOBSegmentoHoraFim[300]);
+    if vwapOBTotalSegmentos >= 301 then
+      LineSegment(vwapOBSegmentoInicio[301], vwapOBSegmentoFim[301], vwapOBSegmentoDataInicio[301], vwapOBSegmentoDataFim[301],
+        False, vwapOBSegmentoRotulo[301], vwapOBSegmentoCor[301], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[301], vwapOBSegmentoHoraFim[301]);
+    if vwapOBTotalSegmentos >= 302 then
+      LineSegment(vwapOBSegmentoInicio[302], vwapOBSegmentoFim[302], vwapOBSegmentoDataInicio[302], vwapOBSegmentoDataFim[302],
+        False, vwapOBSegmentoRotulo[302], vwapOBSegmentoCor[302], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[302], vwapOBSegmentoHoraFim[302]);
+    if vwapOBTotalSegmentos >= 303 then
+      LineSegment(vwapOBSegmentoInicio[303], vwapOBSegmentoFim[303], vwapOBSegmentoDataInicio[303], vwapOBSegmentoDataFim[303],
+        False, vwapOBSegmentoRotulo[303], vwapOBSegmentoCor[303], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[303], vwapOBSegmentoHoraFim[303]);
+    if vwapOBTotalSegmentos >= 304 then
+      LineSegment(vwapOBSegmentoInicio[304], vwapOBSegmentoFim[304], vwapOBSegmentoDataInicio[304], vwapOBSegmentoDataFim[304],
+        False, vwapOBSegmentoRotulo[304], vwapOBSegmentoCor[304], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[304], vwapOBSegmentoHoraFim[304]);
+    if vwapOBTotalSegmentos >= 305 then
+      LineSegment(vwapOBSegmentoInicio[305], vwapOBSegmentoFim[305], vwapOBSegmentoDataInicio[305], vwapOBSegmentoDataFim[305],
+        False, vwapOBSegmentoRotulo[305], vwapOBSegmentoCor[305], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[305], vwapOBSegmentoHoraFim[305]);
+    if vwapOBTotalSegmentos >= 306 then
+      LineSegment(vwapOBSegmentoInicio[306], vwapOBSegmentoFim[306], vwapOBSegmentoDataInicio[306], vwapOBSegmentoDataFim[306],
+        False, vwapOBSegmentoRotulo[306], vwapOBSegmentoCor[306], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[306], vwapOBSegmentoHoraFim[306]);
+    if vwapOBTotalSegmentos >= 307 then
+      LineSegment(vwapOBSegmentoInicio[307], vwapOBSegmentoFim[307], vwapOBSegmentoDataInicio[307], vwapOBSegmentoDataFim[307],
+        False, vwapOBSegmentoRotulo[307], vwapOBSegmentoCor[307], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[307], vwapOBSegmentoHoraFim[307]);
+    if vwapOBTotalSegmentos >= 308 then
+      LineSegment(vwapOBSegmentoInicio[308], vwapOBSegmentoFim[308], vwapOBSegmentoDataInicio[308], vwapOBSegmentoDataFim[308],
+        False, vwapOBSegmentoRotulo[308], vwapOBSegmentoCor[308], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[308], vwapOBSegmentoHoraFim[308]);
+    if vwapOBTotalSegmentos >= 309 then
+      LineSegment(vwapOBSegmentoInicio[309], vwapOBSegmentoFim[309], vwapOBSegmentoDataInicio[309], vwapOBSegmentoDataFim[309],
+        False, vwapOBSegmentoRotulo[309], vwapOBSegmentoCor[309], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[309], vwapOBSegmentoHoraFim[309]);
+    if vwapOBTotalSegmentos >= 310 then
+      LineSegment(vwapOBSegmentoInicio[310], vwapOBSegmentoFim[310], vwapOBSegmentoDataInicio[310], vwapOBSegmentoDataFim[310],
+        False, vwapOBSegmentoRotulo[310], vwapOBSegmentoCor[310], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[310], vwapOBSegmentoHoraFim[310]);
+    if vwapOBTotalSegmentos >= 311 then
+      LineSegment(vwapOBSegmentoInicio[311], vwapOBSegmentoFim[311], vwapOBSegmentoDataInicio[311], vwapOBSegmentoDataFim[311],
+        False, vwapOBSegmentoRotulo[311], vwapOBSegmentoCor[311], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[311], vwapOBSegmentoHoraFim[311]);
+    if vwapOBTotalSegmentos >= 312 then
+      LineSegment(vwapOBSegmentoInicio[312], vwapOBSegmentoFim[312], vwapOBSegmentoDataInicio[312], vwapOBSegmentoDataFim[312],
+        False, vwapOBSegmentoRotulo[312], vwapOBSegmentoCor[312], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[312], vwapOBSegmentoHoraFim[312]);
+    if vwapOBTotalSegmentos >= 313 then
+      LineSegment(vwapOBSegmentoInicio[313], vwapOBSegmentoFim[313], vwapOBSegmentoDataInicio[313], vwapOBSegmentoDataFim[313],
+        False, vwapOBSegmentoRotulo[313], vwapOBSegmentoCor[313], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[313], vwapOBSegmentoHoraFim[313]);
+    if vwapOBTotalSegmentos >= 314 then
+      LineSegment(vwapOBSegmentoInicio[314], vwapOBSegmentoFim[314], vwapOBSegmentoDataInicio[314], vwapOBSegmentoDataFim[314],
+        False, vwapOBSegmentoRotulo[314], vwapOBSegmentoCor[314], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[314], vwapOBSegmentoHoraFim[314]);
+    if vwapOBTotalSegmentos >= 315 then
+      LineSegment(vwapOBSegmentoInicio[315], vwapOBSegmentoFim[315], vwapOBSegmentoDataInicio[315], vwapOBSegmentoDataFim[315],
+        False, vwapOBSegmentoRotulo[315], vwapOBSegmentoCor[315], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[315], vwapOBSegmentoHoraFim[315]);
+    if vwapOBTotalSegmentos >= 316 then
+      LineSegment(vwapOBSegmentoInicio[316], vwapOBSegmentoFim[316], vwapOBSegmentoDataInicio[316], vwapOBSegmentoDataFim[316],
+        False, vwapOBSegmentoRotulo[316], vwapOBSegmentoCor[316], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[316], vwapOBSegmentoHoraFim[316]);
+    if vwapOBTotalSegmentos >= 317 then
+      LineSegment(vwapOBSegmentoInicio[317], vwapOBSegmentoFim[317], vwapOBSegmentoDataInicio[317], vwapOBSegmentoDataFim[317],
+        False, vwapOBSegmentoRotulo[317], vwapOBSegmentoCor[317], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[317], vwapOBSegmentoHoraFim[317]);
+    if vwapOBTotalSegmentos >= 318 then
+      LineSegment(vwapOBSegmentoInicio[318], vwapOBSegmentoFim[318], vwapOBSegmentoDataInicio[318], vwapOBSegmentoDataFim[318],
+        False, vwapOBSegmentoRotulo[318], vwapOBSegmentoCor[318], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[318], vwapOBSegmentoHoraFim[318]);
+    if vwapOBTotalSegmentos >= 319 then
+      LineSegment(vwapOBSegmentoInicio[319], vwapOBSegmentoFim[319], vwapOBSegmentoDataInicio[319], vwapOBSegmentoDataFim[319],
+        False, vwapOBSegmentoRotulo[319], vwapOBSegmentoCor[319], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[319], vwapOBSegmentoHoraFim[319]);
+    if vwapOBTotalSegmentos >= 320 then
+      LineSegment(vwapOBSegmentoInicio[320], vwapOBSegmentoFim[320], vwapOBSegmentoDataInicio[320], vwapOBSegmentoDataFim[320],
+        False, vwapOBSegmentoRotulo[320], vwapOBSegmentoCor[320], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[320], vwapOBSegmentoHoraFim[320]);
+    if vwapOBTotalSegmentos >= 321 then
+      LineSegment(vwapOBSegmentoInicio[321], vwapOBSegmentoFim[321], vwapOBSegmentoDataInicio[321], vwapOBSegmentoDataFim[321],
+        False, vwapOBSegmentoRotulo[321], vwapOBSegmentoCor[321], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[321], vwapOBSegmentoHoraFim[321]);
+    if vwapOBTotalSegmentos >= 322 then
+      LineSegment(vwapOBSegmentoInicio[322], vwapOBSegmentoFim[322], vwapOBSegmentoDataInicio[322], vwapOBSegmentoDataFim[322],
+        False, vwapOBSegmentoRotulo[322], vwapOBSegmentoCor[322], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[322], vwapOBSegmentoHoraFim[322]);
+    if vwapOBTotalSegmentos >= 323 then
+      LineSegment(vwapOBSegmentoInicio[323], vwapOBSegmentoFim[323], vwapOBSegmentoDataInicio[323], vwapOBSegmentoDataFim[323],
+        False, vwapOBSegmentoRotulo[323], vwapOBSegmentoCor[323], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[323], vwapOBSegmentoHoraFim[323]);
+    if vwapOBTotalSegmentos >= 324 then
+      LineSegment(vwapOBSegmentoInicio[324], vwapOBSegmentoFim[324], vwapOBSegmentoDataInicio[324], vwapOBSegmentoDataFim[324],
+        False, vwapOBSegmentoRotulo[324], vwapOBSegmentoCor[324], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[324], vwapOBSegmentoHoraFim[324]);
+    if vwapOBTotalSegmentos >= 325 then
+      LineSegment(vwapOBSegmentoInicio[325], vwapOBSegmentoFim[325], vwapOBSegmentoDataInicio[325], vwapOBSegmentoDataFim[325],
+        False, vwapOBSegmentoRotulo[325], vwapOBSegmentoCor[325], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[325], vwapOBSegmentoHoraFim[325]);
+    if vwapOBTotalSegmentos >= 326 then
+      LineSegment(vwapOBSegmentoInicio[326], vwapOBSegmentoFim[326], vwapOBSegmentoDataInicio[326], vwapOBSegmentoDataFim[326],
+        False, vwapOBSegmentoRotulo[326], vwapOBSegmentoCor[326], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[326], vwapOBSegmentoHoraFim[326]);
+    if vwapOBTotalSegmentos >= 327 then
+      LineSegment(vwapOBSegmentoInicio[327], vwapOBSegmentoFim[327], vwapOBSegmentoDataInicio[327], vwapOBSegmentoDataFim[327],
+        False, vwapOBSegmentoRotulo[327], vwapOBSegmentoCor[327], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[327], vwapOBSegmentoHoraFim[327]);
+    if vwapOBTotalSegmentos >= 328 then
+      LineSegment(vwapOBSegmentoInicio[328], vwapOBSegmentoFim[328], vwapOBSegmentoDataInicio[328], vwapOBSegmentoDataFim[328],
+        False, vwapOBSegmentoRotulo[328], vwapOBSegmentoCor[328], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[328], vwapOBSegmentoHoraFim[328]);
+    if vwapOBTotalSegmentos >= 329 then
+      LineSegment(vwapOBSegmentoInicio[329], vwapOBSegmentoFim[329], vwapOBSegmentoDataInicio[329], vwapOBSegmentoDataFim[329],
+        False, vwapOBSegmentoRotulo[329], vwapOBSegmentoCor[329], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[329], vwapOBSegmentoHoraFim[329]);
+    if vwapOBTotalSegmentos >= 330 then
+      LineSegment(vwapOBSegmentoInicio[330], vwapOBSegmentoFim[330], vwapOBSegmentoDataInicio[330], vwapOBSegmentoDataFim[330],
+        False, vwapOBSegmentoRotulo[330], vwapOBSegmentoCor[330], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[330], vwapOBSegmentoHoraFim[330]);
+    if vwapOBTotalSegmentos >= 331 then
+      LineSegment(vwapOBSegmentoInicio[331], vwapOBSegmentoFim[331], vwapOBSegmentoDataInicio[331], vwapOBSegmentoDataFim[331],
+        False, vwapOBSegmentoRotulo[331], vwapOBSegmentoCor[331], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[331], vwapOBSegmentoHoraFim[331]);
+    if vwapOBTotalSegmentos >= 332 then
+      LineSegment(vwapOBSegmentoInicio[332], vwapOBSegmentoFim[332], vwapOBSegmentoDataInicio[332], vwapOBSegmentoDataFim[332],
+        False, vwapOBSegmentoRotulo[332], vwapOBSegmentoCor[332], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[332], vwapOBSegmentoHoraFim[332]);
+    if vwapOBTotalSegmentos >= 333 then
+      LineSegment(vwapOBSegmentoInicio[333], vwapOBSegmentoFim[333], vwapOBSegmentoDataInicio[333], vwapOBSegmentoDataFim[333],
+        False, vwapOBSegmentoRotulo[333], vwapOBSegmentoCor[333], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[333], vwapOBSegmentoHoraFim[333]);
+    if vwapOBTotalSegmentos >= 334 then
+      LineSegment(vwapOBSegmentoInicio[334], vwapOBSegmentoFim[334], vwapOBSegmentoDataInicio[334], vwapOBSegmentoDataFim[334],
+        False, vwapOBSegmentoRotulo[334], vwapOBSegmentoCor[334], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[334], vwapOBSegmentoHoraFim[334]);
+    if vwapOBTotalSegmentos >= 335 then
+      LineSegment(vwapOBSegmentoInicio[335], vwapOBSegmentoFim[335], vwapOBSegmentoDataInicio[335], vwapOBSegmentoDataFim[335],
+        False, vwapOBSegmentoRotulo[335], vwapOBSegmentoCor[335], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[335], vwapOBSegmentoHoraFim[335]);
+    if vwapOBTotalSegmentos >= 336 then
+      LineSegment(vwapOBSegmentoInicio[336], vwapOBSegmentoFim[336], vwapOBSegmentoDataInicio[336], vwapOBSegmentoDataFim[336],
+        False, vwapOBSegmentoRotulo[336], vwapOBSegmentoCor[336], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[336], vwapOBSegmentoHoraFim[336]);
+    if vwapOBTotalSegmentos >= 337 then
+      LineSegment(vwapOBSegmentoInicio[337], vwapOBSegmentoFim[337], vwapOBSegmentoDataInicio[337], vwapOBSegmentoDataFim[337],
+        False, vwapOBSegmentoRotulo[337], vwapOBSegmentoCor[337], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[337], vwapOBSegmentoHoraFim[337]);
+    if vwapOBTotalSegmentos >= 338 then
+      LineSegment(vwapOBSegmentoInicio[338], vwapOBSegmentoFim[338], vwapOBSegmentoDataInicio[338], vwapOBSegmentoDataFim[338],
+        False, vwapOBSegmentoRotulo[338], vwapOBSegmentoCor[338], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[338], vwapOBSegmentoHoraFim[338]);
+    if vwapOBTotalSegmentos >= 339 then
+      LineSegment(vwapOBSegmentoInicio[339], vwapOBSegmentoFim[339], vwapOBSegmentoDataInicio[339], vwapOBSegmentoDataFim[339],
+        False, vwapOBSegmentoRotulo[339], vwapOBSegmentoCor[339], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[339], vwapOBSegmentoHoraFim[339]);
+    if vwapOBTotalSegmentos >= 340 then
+      LineSegment(vwapOBSegmentoInicio[340], vwapOBSegmentoFim[340], vwapOBSegmentoDataInicio[340], vwapOBSegmentoDataFim[340],
+        False, vwapOBSegmentoRotulo[340], vwapOBSegmentoCor[340], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[340], vwapOBSegmentoHoraFim[340]);
+    if vwapOBTotalSegmentos >= 341 then
+      LineSegment(vwapOBSegmentoInicio[341], vwapOBSegmentoFim[341], vwapOBSegmentoDataInicio[341], vwapOBSegmentoDataFim[341],
+        False, vwapOBSegmentoRotulo[341], vwapOBSegmentoCor[341], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[341], vwapOBSegmentoHoraFim[341]);
+    if vwapOBTotalSegmentos >= 342 then
+      LineSegment(vwapOBSegmentoInicio[342], vwapOBSegmentoFim[342], vwapOBSegmentoDataInicio[342], vwapOBSegmentoDataFim[342],
+        False, vwapOBSegmentoRotulo[342], vwapOBSegmentoCor[342], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[342], vwapOBSegmentoHoraFim[342]);
+    if vwapOBTotalSegmentos >= 343 then
+      LineSegment(vwapOBSegmentoInicio[343], vwapOBSegmentoFim[343], vwapOBSegmentoDataInicio[343], vwapOBSegmentoDataFim[343],
+        False, vwapOBSegmentoRotulo[343], vwapOBSegmentoCor[343], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[343], vwapOBSegmentoHoraFim[343]);
+    if vwapOBTotalSegmentos >= 344 then
+      LineSegment(vwapOBSegmentoInicio[344], vwapOBSegmentoFim[344], vwapOBSegmentoDataInicio[344], vwapOBSegmentoDataFim[344],
+        False, vwapOBSegmentoRotulo[344], vwapOBSegmentoCor[344], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[344], vwapOBSegmentoHoraFim[344]);
+    if vwapOBTotalSegmentos >= 345 then
+      LineSegment(vwapOBSegmentoInicio[345], vwapOBSegmentoFim[345], vwapOBSegmentoDataInicio[345], vwapOBSegmentoDataFim[345],
+        False, vwapOBSegmentoRotulo[345], vwapOBSegmentoCor[345], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[345], vwapOBSegmentoHoraFim[345]);
+    if vwapOBTotalSegmentos >= 346 then
+      LineSegment(vwapOBSegmentoInicio[346], vwapOBSegmentoFim[346], vwapOBSegmentoDataInicio[346], vwapOBSegmentoDataFim[346],
+        False, vwapOBSegmentoRotulo[346], vwapOBSegmentoCor[346], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[346], vwapOBSegmentoHoraFim[346]);
+    if vwapOBTotalSegmentos >= 347 then
+      LineSegment(vwapOBSegmentoInicio[347], vwapOBSegmentoFim[347], vwapOBSegmentoDataInicio[347], vwapOBSegmentoDataFim[347],
+        False, vwapOBSegmentoRotulo[347], vwapOBSegmentoCor[347], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[347], vwapOBSegmentoHoraFim[347]);
+    if vwapOBTotalSegmentos >= 348 then
+      LineSegment(vwapOBSegmentoInicio[348], vwapOBSegmentoFim[348], vwapOBSegmentoDataInicio[348], vwapOBSegmentoDataFim[348],
+        False, vwapOBSegmentoRotulo[348], vwapOBSegmentoCor[348], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[348], vwapOBSegmentoHoraFim[348]);
+    if vwapOBTotalSegmentos >= 349 then
+      LineSegment(vwapOBSegmentoInicio[349], vwapOBSegmentoFim[349], vwapOBSegmentoDataInicio[349], vwapOBSegmentoDataFim[349],
+        False, vwapOBSegmentoRotulo[349], vwapOBSegmentoCor[349], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[349], vwapOBSegmentoHoraFim[349]);
+    if vwapOBTotalSegmentos >= 350 then
+      LineSegment(vwapOBSegmentoInicio[350], vwapOBSegmentoFim[350], vwapOBSegmentoDataInicio[350], vwapOBSegmentoDataFim[350],
+        False, vwapOBSegmentoRotulo[350], vwapOBSegmentoCor[350], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[350], vwapOBSegmentoHoraFim[350]);
+    if vwapOBTotalSegmentos >= 351 then
+      LineSegment(vwapOBSegmentoInicio[351], vwapOBSegmentoFim[351], vwapOBSegmentoDataInicio[351], vwapOBSegmentoDataFim[351],
+        False, vwapOBSegmentoRotulo[351], vwapOBSegmentoCor[351], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[351], vwapOBSegmentoHoraFim[351]);
+    if vwapOBTotalSegmentos >= 352 then
+      LineSegment(vwapOBSegmentoInicio[352], vwapOBSegmentoFim[352], vwapOBSegmentoDataInicio[352], vwapOBSegmentoDataFim[352],
+        False, vwapOBSegmentoRotulo[352], vwapOBSegmentoCor[352], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[352], vwapOBSegmentoHoraFim[352]);
+    if vwapOBTotalSegmentos >= 353 then
+      LineSegment(vwapOBSegmentoInicio[353], vwapOBSegmentoFim[353], vwapOBSegmentoDataInicio[353], vwapOBSegmentoDataFim[353],
+        False, vwapOBSegmentoRotulo[353], vwapOBSegmentoCor[353], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[353], vwapOBSegmentoHoraFim[353]);
+    if vwapOBTotalSegmentos >= 354 then
+      LineSegment(vwapOBSegmentoInicio[354], vwapOBSegmentoFim[354], vwapOBSegmentoDataInicio[354], vwapOBSegmentoDataFim[354],
+        False, vwapOBSegmentoRotulo[354], vwapOBSegmentoCor[354], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[354], vwapOBSegmentoHoraFim[354]);
+    if vwapOBTotalSegmentos >= 355 then
+      LineSegment(vwapOBSegmentoInicio[355], vwapOBSegmentoFim[355], vwapOBSegmentoDataInicio[355], vwapOBSegmentoDataFim[355],
+        False, vwapOBSegmentoRotulo[355], vwapOBSegmentoCor[355], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[355], vwapOBSegmentoHoraFim[355]);
+    if vwapOBTotalSegmentos >= 356 then
+      LineSegment(vwapOBSegmentoInicio[356], vwapOBSegmentoFim[356], vwapOBSegmentoDataInicio[356], vwapOBSegmentoDataFim[356],
+        False, vwapOBSegmentoRotulo[356], vwapOBSegmentoCor[356], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[356], vwapOBSegmentoHoraFim[356]);
+    if vwapOBTotalSegmentos >= 357 then
+      LineSegment(vwapOBSegmentoInicio[357], vwapOBSegmentoFim[357], vwapOBSegmentoDataInicio[357], vwapOBSegmentoDataFim[357],
+        False, vwapOBSegmentoRotulo[357], vwapOBSegmentoCor[357], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[357], vwapOBSegmentoHoraFim[357]);
+    if vwapOBTotalSegmentos >= 358 then
+      LineSegment(vwapOBSegmentoInicio[358], vwapOBSegmentoFim[358], vwapOBSegmentoDataInicio[358], vwapOBSegmentoDataFim[358],
+        False, vwapOBSegmentoRotulo[358], vwapOBSegmentoCor[358], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[358], vwapOBSegmentoHoraFim[358]);
+    if vwapOBTotalSegmentos >= 359 then
+      LineSegment(vwapOBSegmentoInicio[359], vwapOBSegmentoFim[359], vwapOBSegmentoDataInicio[359], vwapOBSegmentoDataFim[359],
+        False, vwapOBSegmentoRotulo[359], vwapOBSegmentoCor[359], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[359], vwapOBSegmentoHoraFim[359]);
+    if vwapOBTotalSegmentos >= 360 then
+      LineSegment(vwapOBSegmentoInicio[360], vwapOBSegmentoFim[360], vwapOBSegmentoDataInicio[360], vwapOBSegmentoDataFim[360],
+        False, vwapOBSegmentoRotulo[360], vwapOBSegmentoCor[360], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[360], vwapOBSegmentoHoraFim[360]);
+    if vwapOBTotalSegmentos >= 361 then
+      LineSegment(vwapOBSegmentoInicio[361], vwapOBSegmentoFim[361], vwapOBSegmentoDataInicio[361], vwapOBSegmentoDataFim[361],
+        False, vwapOBSegmentoRotulo[361], vwapOBSegmentoCor[361], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[361], vwapOBSegmentoHoraFim[361]);
+    if vwapOBTotalSegmentos >= 362 then
+      LineSegment(vwapOBSegmentoInicio[362], vwapOBSegmentoFim[362], vwapOBSegmentoDataInicio[362], vwapOBSegmentoDataFim[362],
+        False, vwapOBSegmentoRotulo[362], vwapOBSegmentoCor[362], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[362], vwapOBSegmentoHoraFim[362]);
+    if vwapOBTotalSegmentos >= 363 then
+      LineSegment(vwapOBSegmentoInicio[363], vwapOBSegmentoFim[363], vwapOBSegmentoDataInicio[363], vwapOBSegmentoDataFim[363],
+        False, vwapOBSegmentoRotulo[363], vwapOBSegmentoCor[363], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[363], vwapOBSegmentoHoraFim[363]);
+    if vwapOBTotalSegmentos >= 364 then
+      LineSegment(vwapOBSegmentoInicio[364], vwapOBSegmentoFim[364], vwapOBSegmentoDataInicio[364], vwapOBSegmentoDataFim[364],
+        False, vwapOBSegmentoRotulo[364], vwapOBSegmentoCor[364], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[364], vwapOBSegmentoHoraFim[364]);
+    if vwapOBTotalSegmentos >= 365 then
+      LineSegment(vwapOBSegmentoInicio[365], vwapOBSegmentoFim[365], vwapOBSegmentoDataInicio[365], vwapOBSegmentoDataFim[365],
+        False, vwapOBSegmentoRotulo[365], vwapOBSegmentoCor[365], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[365], vwapOBSegmentoHoraFim[365]);
+    if vwapOBTotalSegmentos >= 366 then
+      LineSegment(vwapOBSegmentoInicio[366], vwapOBSegmentoFim[366], vwapOBSegmentoDataInicio[366], vwapOBSegmentoDataFim[366],
+        False, vwapOBSegmentoRotulo[366], vwapOBSegmentoCor[366], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[366], vwapOBSegmentoHoraFim[366]);
+    if vwapOBTotalSegmentos >= 367 then
+      LineSegment(vwapOBSegmentoInicio[367], vwapOBSegmentoFim[367], vwapOBSegmentoDataInicio[367], vwapOBSegmentoDataFim[367],
+        False, vwapOBSegmentoRotulo[367], vwapOBSegmentoCor[367], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[367], vwapOBSegmentoHoraFim[367]);
+    if vwapOBTotalSegmentos >= 368 then
+      LineSegment(vwapOBSegmentoInicio[368], vwapOBSegmentoFim[368], vwapOBSegmentoDataInicio[368], vwapOBSegmentoDataFim[368],
+        False, vwapOBSegmentoRotulo[368], vwapOBSegmentoCor[368], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[368], vwapOBSegmentoHoraFim[368]);
+    if vwapOBTotalSegmentos >= 369 then
+      LineSegment(vwapOBSegmentoInicio[369], vwapOBSegmentoFim[369], vwapOBSegmentoDataInicio[369], vwapOBSegmentoDataFim[369],
+        False, vwapOBSegmentoRotulo[369], vwapOBSegmentoCor[369], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[369], vwapOBSegmentoHoraFim[369]);
+    if vwapOBTotalSegmentos >= 370 then
+      LineSegment(vwapOBSegmentoInicio[370], vwapOBSegmentoFim[370], vwapOBSegmentoDataInicio[370], vwapOBSegmentoDataFim[370],
+        False, vwapOBSegmentoRotulo[370], vwapOBSegmentoCor[370], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[370], vwapOBSegmentoHoraFim[370]);
+    if vwapOBTotalSegmentos >= 371 then
+      LineSegment(vwapOBSegmentoInicio[371], vwapOBSegmentoFim[371], vwapOBSegmentoDataInicio[371], vwapOBSegmentoDataFim[371],
+        False, vwapOBSegmentoRotulo[371], vwapOBSegmentoCor[371], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[371], vwapOBSegmentoHoraFim[371]);
+    if vwapOBTotalSegmentos >= 372 then
+      LineSegment(vwapOBSegmentoInicio[372], vwapOBSegmentoFim[372], vwapOBSegmentoDataInicio[372], vwapOBSegmentoDataFim[372],
+        False, vwapOBSegmentoRotulo[372], vwapOBSegmentoCor[372], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[372], vwapOBSegmentoHoraFim[372]);
+    if vwapOBTotalSegmentos >= 373 then
+      LineSegment(vwapOBSegmentoInicio[373], vwapOBSegmentoFim[373], vwapOBSegmentoDataInicio[373], vwapOBSegmentoDataFim[373],
+        False, vwapOBSegmentoRotulo[373], vwapOBSegmentoCor[373], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[373], vwapOBSegmentoHoraFim[373]);
+    if vwapOBTotalSegmentos >= 374 then
+      LineSegment(vwapOBSegmentoInicio[374], vwapOBSegmentoFim[374], vwapOBSegmentoDataInicio[374], vwapOBSegmentoDataFim[374],
+        False, vwapOBSegmentoRotulo[374], vwapOBSegmentoCor[374], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[374], vwapOBSegmentoHoraFim[374]);
+    if vwapOBTotalSegmentos >= 375 then
+      LineSegment(vwapOBSegmentoInicio[375], vwapOBSegmentoFim[375], vwapOBSegmentoDataInicio[375], vwapOBSegmentoDataFim[375],
+        False, vwapOBSegmentoRotulo[375], vwapOBSegmentoCor[375], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[375], vwapOBSegmentoHoraFim[375]);
+    if vwapOBTotalSegmentos >= 376 then
+      LineSegment(vwapOBSegmentoInicio[376], vwapOBSegmentoFim[376], vwapOBSegmentoDataInicio[376], vwapOBSegmentoDataFim[376],
+        False, vwapOBSegmentoRotulo[376], vwapOBSegmentoCor[376], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[376], vwapOBSegmentoHoraFim[376]);
+    if vwapOBTotalSegmentos >= 377 then
+      LineSegment(vwapOBSegmentoInicio[377], vwapOBSegmentoFim[377], vwapOBSegmentoDataInicio[377], vwapOBSegmentoDataFim[377],
+        False, vwapOBSegmentoRotulo[377], vwapOBSegmentoCor[377], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[377], vwapOBSegmentoHoraFim[377]);
+    if vwapOBTotalSegmentos >= 378 then
+      LineSegment(vwapOBSegmentoInicio[378], vwapOBSegmentoFim[378], vwapOBSegmentoDataInicio[378], vwapOBSegmentoDataFim[378],
+        False, vwapOBSegmentoRotulo[378], vwapOBSegmentoCor[378], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[378], vwapOBSegmentoHoraFim[378]);
+    if vwapOBTotalSegmentos >= 379 then
+      LineSegment(vwapOBSegmentoInicio[379], vwapOBSegmentoFim[379], vwapOBSegmentoDataInicio[379], vwapOBSegmentoDataFim[379],
+        False, vwapOBSegmentoRotulo[379], vwapOBSegmentoCor[379], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[379], vwapOBSegmentoHoraFim[379]);
+    if vwapOBTotalSegmentos >= 380 then
+      LineSegment(vwapOBSegmentoInicio[380], vwapOBSegmentoFim[380], vwapOBSegmentoDataInicio[380], vwapOBSegmentoDataFim[380],
+        False, vwapOBSegmentoRotulo[380], vwapOBSegmentoCor[380], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[380], vwapOBSegmentoHoraFim[380]);
+    if vwapOBTotalSegmentos >= 381 then
+      LineSegment(vwapOBSegmentoInicio[381], vwapOBSegmentoFim[381], vwapOBSegmentoDataInicio[381], vwapOBSegmentoDataFim[381],
+        False, vwapOBSegmentoRotulo[381], vwapOBSegmentoCor[381], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[381], vwapOBSegmentoHoraFim[381]);
+    if vwapOBTotalSegmentos >= 382 then
+      LineSegment(vwapOBSegmentoInicio[382], vwapOBSegmentoFim[382], vwapOBSegmentoDataInicio[382], vwapOBSegmentoDataFim[382],
+        False, vwapOBSegmentoRotulo[382], vwapOBSegmentoCor[382], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[382], vwapOBSegmentoHoraFim[382]);
+    if vwapOBTotalSegmentos >= 383 then
+      LineSegment(vwapOBSegmentoInicio[383], vwapOBSegmentoFim[383], vwapOBSegmentoDataInicio[383], vwapOBSegmentoDataFim[383],
+        False, vwapOBSegmentoRotulo[383], vwapOBSegmentoCor[383], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[383], vwapOBSegmentoHoraFim[383]);
+    if vwapOBTotalSegmentos >= 384 then
+      LineSegment(vwapOBSegmentoInicio[384], vwapOBSegmentoFim[384], vwapOBSegmentoDataInicio[384], vwapOBSegmentoDataFim[384],
+        False, vwapOBSegmentoRotulo[384], vwapOBSegmentoCor[384], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[384], vwapOBSegmentoHoraFim[384]);
+    if vwapOBTotalSegmentos >= 385 then
+      LineSegment(vwapOBSegmentoInicio[385], vwapOBSegmentoFim[385], vwapOBSegmentoDataInicio[385], vwapOBSegmentoDataFim[385],
+        False, vwapOBSegmentoRotulo[385], vwapOBSegmentoCor[385], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[385], vwapOBSegmentoHoraFim[385]);
+    if vwapOBTotalSegmentos >= 386 then
+      LineSegment(vwapOBSegmentoInicio[386], vwapOBSegmentoFim[386], vwapOBSegmentoDataInicio[386], vwapOBSegmentoDataFim[386],
+        False, vwapOBSegmentoRotulo[386], vwapOBSegmentoCor[386], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[386], vwapOBSegmentoHoraFim[386]);
+    if vwapOBTotalSegmentos >= 387 then
+      LineSegment(vwapOBSegmentoInicio[387], vwapOBSegmentoFim[387], vwapOBSegmentoDataInicio[387], vwapOBSegmentoDataFim[387],
+        False, vwapOBSegmentoRotulo[387], vwapOBSegmentoCor[387], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[387], vwapOBSegmentoHoraFim[387]);
+    if vwapOBTotalSegmentos >= 388 then
+      LineSegment(vwapOBSegmentoInicio[388], vwapOBSegmentoFim[388], vwapOBSegmentoDataInicio[388], vwapOBSegmentoDataFim[388],
+        False, vwapOBSegmentoRotulo[388], vwapOBSegmentoCor[388], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[388], vwapOBSegmentoHoraFim[388]);
+    if vwapOBTotalSegmentos >= 389 then
+      LineSegment(vwapOBSegmentoInicio[389], vwapOBSegmentoFim[389], vwapOBSegmentoDataInicio[389], vwapOBSegmentoDataFim[389],
+        False, vwapOBSegmentoRotulo[389], vwapOBSegmentoCor[389], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[389], vwapOBSegmentoHoraFim[389]);
+    if vwapOBTotalSegmentos >= 390 then
+      LineSegment(vwapOBSegmentoInicio[390], vwapOBSegmentoFim[390], vwapOBSegmentoDataInicio[390], vwapOBSegmentoDataFim[390],
+        False, vwapOBSegmentoRotulo[390], vwapOBSegmentoCor[390], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[390], vwapOBSegmentoHoraFim[390]);
+    if vwapOBTotalSegmentos >= 391 then
+      LineSegment(vwapOBSegmentoInicio[391], vwapOBSegmentoFim[391], vwapOBSegmentoDataInicio[391], vwapOBSegmentoDataFim[391],
+        False, vwapOBSegmentoRotulo[391], vwapOBSegmentoCor[391], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[391], vwapOBSegmentoHoraFim[391]);
+    if vwapOBTotalSegmentos >= 392 then
+      LineSegment(vwapOBSegmentoInicio[392], vwapOBSegmentoFim[392], vwapOBSegmentoDataInicio[392], vwapOBSegmentoDataFim[392],
+        False, vwapOBSegmentoRotulo[392], vwapOBSegmentoCor[392], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[392], vwapOBSegmentoHoraFim[392]);
+    if vwapOBTotalSegmentos >= 393 then
+      LineSegment(vwapOBSegmentoInicio[393], vwapOBSegmentoFim[393], vwapOBSegmentoDataInicio[393], vwapOBSegmentoDataFim[393],
+        False, vwapOBSegmentoRotulo[393], vwapOBSegmentoCor[393], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[393], vwapOBSegmentoHoraFim[393]);
+    if vwapOBTotalSegmentos >= 394 then
+      LineSegment(vwapOBSegmentoInicio[394], vwapOBSegmentoFim[394], vwapOBSegmentoDataInicio[394], vwapOBSegmentoDataFim[394],
+        False, vwapOBSegmentoRotulo[394], vwapOBSegmentoCor[394], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[394], vwapOBSegmentoHoraFim[394]);
+    if vwapOBTotalSegmentos >= 395 then
+      LineSegment(vwapOBSegmentoInicio[395], vwapOBSegmentoFim[395], vwapOBSegmentoDataInicio[395], vwapOBSegmentoDataFim[395],
+        False, vwapOBSegmentoRotulo[395], vwapOBSegmentoCor[395], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[395], vwapOBSegmentoHoraFim[395]);
+    if vwapOBTotalSegmentos >= 396 then
+      LineSegment(vwapOBSegmentoInicio[396], vwapOBSegmentoFim[396], vwapOBSegmentoDataInicio[396], vwapOBSegmentoDataFim[396],
+        False, vwapOBSegmentoRotulo[396], vwapOBSegmentoCor[396], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[396], vwapOBSegmentoHoraFim[396]);
+    if vwapOBTotalSegmentos >= 397 then
+      LineSegment(vwapOBSegmentoInicio[397], vwapOBSegmentoFim[397], vwapOBSegmentoDataInicio[397], vwapOBSegmentoDataFim[397],
+        False, vwapOBSegmentoRotulo[397], vwapOBSegmentoCor[397], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[397], vwapOBSegmentoHoraFim[397]);
+    if vwapOBTotalSegmentos >= 398 then
+      LineSegment(vwapOBSegmentoInicio[398], vwapOBSegmentoFim[398], vwapOBSegmentoDataInicio[398], vwapOBSegmentoDataFim[398],
+        False, vwapOBSegmentoRotulo[398], vwapOBSegmentoCor[398], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[398], vwapOBSegmentoHoraFim[398]);
+    if vwapOBTotalSegmentos >= 399 then
+      LineSegment(vwapOBSegmentoInicio[399], vwapOBSegmentoFim[399], vwapOBSegmentoDataInicio[399], vwapOBSegmentoDataFim[399],
+        False, vwapOBSegmentoRotulo[399], vwapOBSegmentoCor[399], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[399], vwapOBSegmentoHoraFim[399]);
+    if vwapOBTotalSegmentos >= 400 then
+      LineSegment(vwapOBSegmentoInicio[400], vwapOBSegmentoFim[400], vwapOBSegmentoDataInicio[400], vwapOBSegmentoDataFim[400],
+        False, vwapOBSegmentoRotulo[400], vwapOBSegmentoCor[400], 2, 0, 8, 1, vwapOBSegmentoHoraInicio[400], vwapOBSegmentoHoraFim[400]);
+  end;
 
   if DebugSMC and (ModoFaixaOB = 0) and LastBarOnChart then
   begin
@@ -8673,7 +10141,7 @@ begin
     end;
   end;
 
-  if qualidadeCalcula and LastBarOnChart and (CurrentBar > 0)
+  if qualidadeExibe and LastBarOnChart and (CurrentBar > 0)
     and (smcOrigemPublicada = CurrentBar - 1) and (smcTick > 0) then
     for qualidadeGrupo := 1 to 2 do
     begin
@@ -10320,7 +11788,7 @@ begin
                 + FloatToString(smcEventoNascimento[telemetriaEscolha], 0);
               telemetriaZonaLo := smcEventoLo[telemetriaEscolha];
               telemetriaZonaHi := smcEventoHi[telemetriaEscolha];
-              if qualidadeCalcula and (qualidadeAtivacao[telemetriaEscolha] = smcEventoNascimento[telemetriaEscolha]) then
+              if qualidadeExibe and (qualidadeAtivacao[telemetriaEscolha] = smcEventoNascimento[telemetriaEscolha]) then
                 telemetriaExtra := " | VIS=" + FloatToString(qualidadeVisitas[telemetriaEscolha], 0)
                   + " | MIT_PCT=" + FloatToString(qualidadeMitigacao[telemetriaEscolha], 0)
                   + " | DISP_ATR=" + TelemetriaEvidencia(qualidadeDisp[telemetriaEscolha], 2)

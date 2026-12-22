@@ -1,6 +1,13 @@
+const
+  ClasseSPD = 1;
+  ClasseDPD = 2;
+  ClasseTRI = 3;
+  ClasseDES = 4;
+  ClasseCVD = 5;
+  ClasseDV = 6;
+  ClasseIB = 7;
+
 input
-  CorDeltaVolumeCompra(-1);
-  CorDeltaVolumeVenda(-1);
   CorDeltaSpreadCompra(-1);
   CorDeltaSpreadVenda(-1);
   CorTriploCompra(-1);
@@ -9,21 +16,32 @@ input
   ConfirmacaoPosDivergencia(3);
   CorDeltaPosDivergenciaCompra(-1);
   CorDeltaPosDivergenciaVenda(-1);
-  CorDivergenciaDoisDeltasCompra(-1);
-  CorDivergenciaDoisDeltasVenda(-1);
   CorSpreadPosDivergenciaCompra(-1);
   CorSpreadPosDivergenciaVenda(-1);
   BarrasPivoFluxo(2);
-  PrazoRetesteRompimento(5);
-  CorRetesteCompra(-1);
-  CorRetesteVenda(-1);
   CorDivergenciaAcumuladoCompra(-1);
   CorDivergenciaAcumuladoVenda(-1);
+  CorDribleCompra(-1);
+  CorDribleVenda(-1);
+  ModoDrible(1);
+  PrazoDrible(3);
+  CorInsideBarCompra(-1);
+  CorInsideBarVenda(-1);
+  PrazoInside(3);
+  MostrarRotulos(True);
+  TamanhoFonteRotulo(8);
+  // Habilitacao independente de cada tipo de sinal, nos dois lados.
+  HabilitarDeltaSpread(True);
+  HabilitarTriplo(True);
+  HabilitarDeltaPosDivergencia(True);
+  HabilitarSpreadPosDivergencia(True);
+  HabilitarDivergenciaAcumulado(True);
+  HabilitarDrible(True);
+  HabilitarInsideBar(True);
 
 var
   compra, venda, delta, deltaAnterior : Float;
   compraAnterior, vendaAnterior, quantidadeAnterior : Float;
-  compraAntepenultima, vendaAntepenultima, deltaAntepenultimo : Float;
   aberturaAnterior, maximaAnterior, minimaAnterior, fechamentoAnterior : Float;
   magnitudeCompra, magnitudeVenda, amostraCompra, amostraVenda : Float;
   somaDeltaCompra, somaDeltaVenda, contagemCompra, contagemVenda : Float;
@@ -31,18 +49,26 @@ var
   mediaDeltaCompra, mediaDeltaVenda : Float;
   agressaoAtualValida, mediaPermiteEngolfo, deltaAtualAcimaMedia : Boolean;
   ladoComprador, rompeFaixaAnterior, spreadAlinhado, volumeEngolfa : Boolean;
-  deltaEngolfa, confirmaPosDivergencia : Boolean;
+  deltaEngolfa, confirmaPosDivergencia, graficoCincoMinutos : Boolean;
   dataAnterior, horaAnterior, cor, periodoCalculo : Integer;
-  dataAntepenultima, horaAntepenultima, ladoDivergenciaAtual, ladoDivergenciaAnterior : Integer;
+  ladoDivergenciaAnterior : Integer;
   maximaPivo, minimaPivo, maximaJanelaPivo, minimaJanelaPivo : Float;
   maximaMargemEsquerda, minimaMargemEsquerda : Float;
   saldoAcumulado, saldoNaOrigem, saldoUltimoTopo, saldoUltimoFundo : Float;
-  ultimoTopoFluxo, ultimoFundoFluxo, nivelReteste : Float;
+  ultimoTopoFluxo, ultimoFundoFluxo : Float;
   barraConsecutiva, precosAtuaisValidos : Boolean;
   barraAtual, larguraPivo, distanciaMargemEsquerda : Integer;
   barrasPrecoValidas, barrasFluxoValidas, origemUltimoTopo, origemUltimoFundo : Integer;
-  topoUsadoNoRompimento, fundoUsadoNoRompimento, ladoRetesteAtivo, barraRompimento : Integer;
-  ladoSinalReteste, ladoSinalAcumulado : Integer;
+  ladoDribleAtivo, barraDrible, ladoNovoDrible, barraInside : Integer;
+  maximaDrible, minimaDrible, maximaInside, minimaInside : Float;
+  insideAtivo : Boolean;
+  sinalCompra, sinalVenda, classeHabilitada : array[1..7] of Boolean;
+  corCompraClasse, corVendaClasse : array[1..7] of Integer;
+  rotuloClasse : array[1..7] of String;
+  classe, classeFluxo, ladoFluxo, classePreco, ladoPreco, classePublicada, ladoPublicado, fonteRotulo : Integer;
+  compraFluxoAtiva, vendaFluxoAtiva, compraPrecoAtiva, vendaPrecoAtiva : Boolean;
+  compraAtiva, vendaAtiva, confluencia : Boolean;
+  rotulo : String;
 
 function AgressaoDisponivel(VolumeCompra : Float; VolumeVenda : Float) : Boolean;
 begin
@@ -68,14 +94,14 @@ begin
     and (PrecoFechamento >= PrecoMinima) and (PrecoFechamento <= PrecoMaxima);
 end;
 
-function CorDoSinal(Codigo : Integer; SinalComprador : Boolean) : Integer;
+function CorDoSinal(Codigo : Integer; Padrao : Integer) : Integer;
 begin
   if Codigo = -2 then
     Result := -2
-  else if SinalComprador then
-    Result := RGB(49, 214, 92)
+  else if Codigo >= 0 then
+    Result := Codigo
   else
-    Result := RGB(240, 82, 82);
+    Result := Padrao;
 end;
 
 begin
@@ -83,8 +109,6 @@ begin
   venda := AgressionVolSell;
   compraAnterior := compra[1];
   vendaAnterior := venda[1];
-  compraAntepenultima := compra[2];
-  vendaAntepenultima := venda[2];
   quantidadeAnterior := Quantity[1];
   aberturaAnterior := Open[1];
   maximaAnterior := High[1];
@@ -92,15 +116,13 @@ begin
   fechamentoAnterior := Close[1];
   dataAnterior := Date[1];
   horaAnterior := Time[1];
-  dataAntepenultima := Date[2];
-  horaAntepenultima := Time[2];
 
   agressaoAtualValida := AgressaoDisponivel(compra, venda);
   delta := compra - venda;
   deltaAnterior := compraAnterior - vendaAnterior;
-  deltaAntepenultimo := compraAntepenultima - vendaAntepenultima;
   ladoComprador := delta > 0;
   barraAtual := CurrentBar();
+  precosAtuaisValidos := PrecosValidos(Open, High, Low, Close);
 
   larguraPivo := BarrasPivoFluxo;
   if larguraPivo < 1 then
@@ -124,11 +146,14 @@ begin
   origemUltimoFundo := origemUltimoFundo[1];
   saldoUltimoTopo := saldoUltimoTopo[1];
   saldoUltimoFundo := saldoUltimoFundo[1];
-  topoUsadoNoRompimento := topoUsadoNoRompimento[1];
-  fundoUsadoNoRompimento := fundoUsadoNoRompimento[1];
-  ladoRetesteAtivo := ladoRetesteAtivo[1];
-  nivelReteste := nivelReteste[1];
-  barraRompimento := barraRompimento[1];
+  ladoDribleAtivo := ladoDribleAtivo[1];
+  barraDrible := barraDrible[1];
+  maximaDrible := maximaDrible[1];
+  minimaDrible := minimaDrible[1];
+  insideAtivo := insideAtivo[1];
+  barraInside := barraInside[1];
+  maximaInside := maximaInside[1];
+  minimaInside := minimaInside[1];
 
   magnitudeCompra := 0;
   magnitudeVenda := 0;
@@ -190,14 +215,17 @@ begin
 
   if GraphicInterval() = itMinute then
   begin
+    graficoCincoMinutos := GraphicOffset() = 5;
     // O Profit reavalia o candle no indice original quando a sucessora chega.
     if not LastBarOnChart then
     begin
       barraConsecutiva := (barraAtual > 0) and (Date = dataAnterior) and (Time > horaAnterior)
         and (Time = CalcTime(horaAnterior, GraphicOffset()));
-      precosAtuaisValidos := PrecosValidos(Open, High, Low, Close);
-      ladoSinalReteste := 0;
-      ladoSinalAcumulado := 0;
+      for classe := ClasseSPD to ClasseIB do
+      begin
+        sinalCompra[classe] := False;
+        sinalVenda[classe] := False;
+      end;
 
       if not barraConsecutiva then
       begin
@@ -226,60 +254,93 @@ begin
       begin
         ultimoTopoFluxo := 0;
         ultimoFundoFluxo := 0;
-        topoUsadoNoRompimento := -1;
-        fundoUsadoNoRompimento := -1;
-        ladoRetesteAtivo := 0;
+        ladoDribleAtivo := 0;
+        insideAtivo := False;
       end;
 
-      if (ladoRetesteAtivo <> 0) and ((barraAtual - barraRompimento) > PrazoRetesteRompimento) then
-        ladoRetesteAtivo := 0;
-
-      if ladoRetesteAtivo = 1 then
+      // Price Action usa apenas barras validas e sequencias confirmadas.
+      if precosAtuaisValidos then
       begin
-        if Close < nivelReteste then
-          ladoRetesteAtivo := 0
-        else if (Low <= nivelReteste) and (Close > nivelReteste) and agressaoAtualValida
-          and ((delta >= 0) or ((mediaDeltaVenda > 0) and (Abs(delta) < mediaDeltaVenda))) then
+        // Confirmar a estrutura original do Drible e publicar o lado oposto.
+        if ladoDribleAtivo <> 0 then
         begin
-          ladoSinalReteste := 1;
-          ladoRetesteAtivo := 0;
-        end;
-      end
-      else if ladoRetesteAtivo = -1 then
-      begin
-        if Close > nivelReteste then
-          ladoRetesteAtivo := 0
-        else if (High >= nivelReteste) and (Close < nivelReteste) and agressaoAtualValida
-          and ((delta <= 0) or ((mediaDeltaCompra > 0) and (delta < mediaDeltaCompra))) then
-        begin
-          ladoSinalReteste := -1;
-          ladoRetesteAtivo := 0;
-        end;
-      end;
-
-      // Rompimentos usam apenas pivos que ja estavam confirmados.
-      if (PrazoRetesteRompimento > 0) and (barrasPrecoValidas > 1)
-        and agressaoAtualValida and deltaAtualAcimaMedia then
-      begin
-        if ladoComprador then
-        begin
-          if (ultimoTopoFluxo > 0) and (origemUltimoTopo <> topoUsadoNoRompimento)
-            and (fechamentoAnterior <= ultimoTopoFluxo) and (Close > ultimoTopoFluxo) then
+          if (ModoDrible <> 2) or (PrazoDrible <= 0) or ((barraAtual - barraDrible) > PrazoDrible) then
+            ladoDribleAtivo := 0
+          else if ladoDribleAtivo = 1 then
           begin
-            ladoRetesteAtivo := 1;
-            nivelReteste := ultimoTopoFluxo;
-            barraRompimento := barraAtual;
-            topoUsadoNoRompimento := origemUltimoTopo;
+            if Close < minimaDrible then
+              ladoDribleAtivo := 0
+            else if Close > maximaDrible then
+            begin
+              sinalVenda[ClasseDV] := True;
+              ladoDribleAtivo := 0;
+            end;
+          end
+          else
+          begin
+            if Close > maximaDrible then
+              ladoDribleAtivo := 0
+            else if Close < minimaDrible then
+            begin
+              sinalCompra[ClasseDV] := True;
+              ladoDribleAtivo := 0;
+            end;
           end;
-        end
-        else if (ultimoFundoFluxo > 0) and (origemUltimoFundo <> fundoUsadoNoRompimento)
-          and (fechamentoAnterior >= ultimoFundoFluxo) and (Close < ultimoFundoFluxo) then
-        begin
-          ladoRetesteAtivo := -1;
-          nivelReteste := ultimoFundoFluxo;
-          barraRompimento := barraAtual;
-          fundoUsadoNoRompimento := origemUltimoFundo;
         end;
+
+        ladoNovoDrible := 0;
+        if (barrasPrecoValidas >= 5) and ((ModoDrible = 1) or (ModoDrible = 2)) then
+        begin
+          if (Close < Open) and (Close[1] > Open[1]) and (Close[2] > Open[2])
+            and (Close[3] > Open[3]) and (Close[4] > Open[4])
+            and (Open[1] >= Close[2]) and (Open[2] >= Close[3]) and (Open[3] >= Close[4]) then
+            ladoNovoDrible := 1
+          else if (Close > Open) and (Close[1] < Open[1]) and (Close[2] < Open[2])
+            and (Close[3] < Open[3]) and (Close[4] < Open[4])
+            and (Open[1] <= Close[2]) and (Open[2] <= Close[3]) and (Open[3] <= Close[4]) then
+            ladoNovoDrible := -1;
+
+          if (ladoNovoDrible <> 0) and (ModoDrible = 1) then
+          begin
+            sinalCompra[ClasseDV] := ladoNovoDrible = -1;
+            sinalVenda[ClasseDV] := ladoNovoDrible = 1;
+          end
+          else if (ladoNovoDrible <> 0) and (ModoDrible = 2) and (PrazoDrible > 0) then
+          begin
+            ladoDribleAtivo := ladoNovoDrible;
+            barraDrible := barraAtual;
+            maximaDrible := High;
+            minimaDrible := Low;
+          end;
+        end;
+
+        // Uma Inside Bar arma a faixa da mae ate romper, cancelar ou expirar.
+        if insideAtivo then
+        begin
+          if (PrazoInside <= 0) or ((barraAtual - barraInside) > PrazoInside)
+            or ((High > maximaInside) and (Low < minimaInside)) then
+            insideAtivo := False
+          else if Close > maximaInside then
+          begin
+            sinalCompra[ClasseIB] := True;
+            insideAtivo := False;
+          end
+          else if Close < minimaInside then
+          begin
+            sinalVenda[ClasseIB] := True;
+            insideAtivo := False;
+          end;
+        end;
+
+        if (not insideAtivo) and (PrazoInside > 0) and (barrasPrecoValidas >= 2)
+          and (High < maximaAnterior) and (Low > minimaAnterior) then
+        begin
+          insideAtivo := True;
+          barraInside := barraAtual;
+          maximaInside := maximaAnterior;
+          minimaInside := minimaAnterior;
+        end;
+
       end;
 
       if (BarrasPivoFluxo > 0) and (barrasPrecoValidas > (2 * larguraPivo)) then
@@ -288,7 +349,7 @@ begin
         begin
           if (ultimoTopoFluxo > 0) and (barrasFluxoValidas > (barraAtual - origemUltimoTopo))
             and (maximaPivo > ultimoTopoFluxo) and (saldoNaOrigem < saldoUltimoTopo) then
-            ladoSinalAcumulado := -1;
+            sinalVenda[ClasseCVD] := True;
           ultimoTopoFluxo := maximaPivo;
           origemUltimoTopo := barraAtual - larguraPivo;
           saldoUltimoTopo := saldoNaOrigem;
@@ -298,37 +359,20 @@ begin
         begin
           if (ultimoFundoFluxo > 0) and (barrasFluxoValidas > (barraAtual - origemUltimoFundo))
             and (minimaPivo < ultimoFundoFluxo) and (saldoNaOrigem > saldoUltimoFundo) then
-          begin
-            if ladoSinalAcumulado = 0 then
-              ladoSinalAcumulado := 1
-            else
-              ladoSinalAcumulado := 0;
-          end;
+            sinalCompra[ClasseCVD] := True;
           ultimoFundoFluxo := minimaPivo;
           origemUltimoFundo := barraAtual - larguraPivo;
           saldoUltimoFundo := saldoNaOrigem;
         end;
       end;
 
-      // -1 indica que nenhuma classe foi escolhida. -2 conserva a cor do grafico.
-      cor := -1;
+      // Detectar as classes de fluxo antes de resolver conflitos e confluencia.
       if barraConsecutiva and agressaoAtualValida and AgressaoDisponivel(compraAnterior, vendaAnterior) then
       begin
-        ladoDivergenciaAtual := LadoDivergencia(Open, Close, delta);
         deltaEngolfa := (Abs(delta) > Abs(deltaAnterior)) and
           (((delta > 0) and (deltaAnterior < 0)) or ((delta < 0) and (deltaAnterior > 0)));
-        if (CurrentBar() > 1) and (dataAnterior = dataAntepenultima) and (horaAnterior > horaAntepenultima)
-          and (horaAnterior = CalcTime(horaAntepenultima, GraphicOffset()))
-          and AgressaoDisponivel(compraAntepenultima, vendaAntepenultima)
-          and (((ladoDivergenciaAtual = 1) and (deltaAnterior > 0) and (deltaAntepenultimo > 0)) or
-          ((ladoDivergenciaAtual = -1) and (deltaAnterior < 0) and (deltaAntepenultimo < 0))) then
-        begin
-          if ladoDivergenciaAtual = 1 then
-            cor := CorDoSinal(CorDivergenciaDoisDeltasCompra, True)
-          else
-            cor := CorDoSinal(CorDivergenciaDoisDeltasVenda, False);
-        end
-        else if deltaAtualAcimaMedia or (mediaPermiteEngolfo and deltaEngolfa) then
+
+        if deltaAtualAcimaMedia or (mediaPermiteEngolfo and deltaEngolfa) then
         begin
           volumeEngolfa := (quantidadeAnterior > 0) and (Quantity > quantidadeAnterior);
           rompeFaixaAnterior := False;
@@ -355,60 +399,168 @@ begin
             ((ladoComprador and (ladoDivergenciaAnterior = -1)) or
             ((not ladoComprador) and (ladoDivergenciaAnterior = 1))) then
           begin
-            if ladoComprador then
-              cor := CorDoSinal(CorSpreadPosDivergenciaCompra, True)
-            else
-              cor := CorDoSinal(CorSpreadPosDivergenciaVenda, False);
-          end
-          else if deltaEngolfa and deltaAtualAcimaMedia and (ladoDivergenciaAnterior <> 0) and confirmaPosDivergencia then
+            sinalCompra[ClasseSPD] := ladoComprador;
+            sinalVenda[ClasseSPD] := not ladoComprador;
+          end;
+          if graficoCincoMinutos and deltaEngolfa and deltaAtualAcimaMedia
+            and (ladoDivergenciaAnterior <> 0) and confirmaPosDivergencia then
           begin
-            if ladoComprador then
-              cor := CorDoSinal(CorDeltaPosDivergenciaCompra, True)
-            else
-              cor := CorDoSinal(CorDeltaPosDivergenciaVenda, False);
-          end
-          else if deltaEngolfa and mediaPermiteEngolfo and (spreadAlinhado or volumeEngolfa) then
+            sinalCompra[ClasseDPD] := ladoComprador;
+            sinalVenda[ClasseDPD] := not ladoComprador;
+          end;
+          if deltaEngolfa and mediaPermiteEngolfo and spreadAlinhado then
           begin
-            if ladoComprador then
+            if volumeEngolfa then
             begin
-              if spreadAlinhado and volumeEngolfa then
-                cor := CorDoSinal(CorTriploCompra, True)
-              else if spreadAlinhado then
-                cor := CorDoSinal(CorDeltaSpreadCompra, True)
-              else
-                cor := CorDoSinal(CorDeltaVolumeCompra, True);
+              // Triplo existe apenas em cinco minutos. Fora desse periodo, nao e um DES.
+              if graficoCincoMinutos then
+              begin
+                sinalCompra[ClasseTRI] := ladoComprador;
+                sinalVenda[ClasseTRI] := not ladoComprador;
+              end;
             end
             else
             begin
-              if spreadAlinhado and volumeEngolfa then
-                cor := CorDoSinal(CorTriploVenda, False)
-              else if spreadAlinhado then
-                cor := CorDoSinal(CorDeltaSpreadVenda, False)
-              else
-                cor := CorDoSinal(CorDeltaVolumeVenda, False);
+              sinalCompra[ClasseDES] := ladoComprador;
+              sinalVenda[ClasseDES] := not ladoComprador;
             end;
           end;
         end;
       end;
 
-      if (cor = -1) and (ladoSinalReteste <> 0) then
+      // Paleta padrao por familia, com substituicao individual por parametro.
+      corCompraClasse[ClasseSPD] := CorDoSinal(CorSpreadPosDivergenciaCompra, RGB(181, 161, 255));
+      corVendaClasse[ClasseSPD] := CorDoSinal(CorSpreadPosDivergenciaVenda, RGB(230, 106, 182));
+      rotuloClasse[ClasseSPD] := "SPD";
+      classeHabilitada[ClasseSPD] := HabilitarSpreadPosDivergencia;
+      corCompraClasse[ClasseDPD] := CorDoSinal(CorDeltaPosDivergenciaCompra, RGB(181, 161, 255));
+      corVendaClasse[ClasseDPD] := CorDoSinal(CorDeltaPosDivergenciaVenda, RGB(230, 106, 182));
+      rotuloClasse[ClasseDPD] := "DPD";
+      classeHabilitada[ClasseDPD] := HabilitarDeltaPosDivergencia;
+      corCompraClasse[ClasseTRI] := CorDoSinal(CorTriploCompra, RGB(49, 214, 92));
+      corVendaClasse[ClasseTRI] := CorDoSinal(CorTriploVenda, RGB(240, 82, 82));
+      rotuloClasse[ClasseTRI] := "TRI";
+      classeHabilitada[ClasseTRI] := HabilitarTriplo;
+      corCompraClasse[ClasseDES] := CorDoSinal(CorDeltaSpreadCompra, RGB(57, 189, 248));
+      corVendaClasse[ClasseDES] := CorDoSinal(CorDeltaSpreadVenda, RGB(245, 158, 66));
+      rotuloClasse[ClasseDES] := "DES";
+      classeHabilitada[ClasseDES] := HabilitarDeltaSpread;
+      corCompraClasse[ClasseCVD] := CorDoSinal(CorDivergenciaAcumuladoCompra, RGB(83, 216, 196));
+      corVendaClasse[ClasseCVD] := CorDoSinal(CorDivergenciaAcumuladoVenda, RGB(248, 150, 183));
+      rotuloClasse[ClasseCVD] := "CVD";
+      classeHabilitada[ClasseCVD] := HabilitarDivergenciaAcumulado;
+      corCompraClasse[ClasseDV] := CorDoSinal(CorDribleCompra, RGB(115, 152, 255));
+      corVendaClasse[ClasseDV] := CorDoSinal(CorDribleVenda, RGB(234, 203, 88));
+      rotuloClasse[ClasseDV] := "DV";
+      classeHabilitada[ClasseDV] := HabilitarDrible;
+      corCompraClasse[ClasseIB] := CorDoSinal(CorInsideBarCompra, RGB(167, 232, 176));
+      corVendaClasse[ClasseIB] := CorDoSinal(CorInsideBarVenda, RGB(223, 174, 100));
+      rotuloClasse[ClasseIB] := "IB";
+      classeHabilitada[ClasseIB] := HabilitarInsideBar;
+
+      // Retirar classes desabilitadas antes da prioridade, confluencia e conflito.
+      for classe := ClasseSPD to ClasseIB do
       begin
-        if ladoSinalReteste = 1 then
-          cor := CorDoSinal(CorRetesteCompra, True)
-        else
-          cor := CorDoSinal(CorRetesteVenda, False);
+        sinalCompra[classe] := sinalCompra[classe] and classeHabilitada[classe];
+        sinalVenda[classe] := sinalVenda[classe] and classeHabilitada[classe];
       end;
 
-      if (cor = -1) and (ladoSinalAcumulado <> 0) then
+      classeFluxo := 0;
+      ladoFluxo := 0;
+      classePreco := 0;
+      ladoPreco := 0;
+      compraFluxoAtiva := False;
+      vendaFluxoAtiva := False;
+      compraPrecoAtiva := False;
+      vendaPrecoAtiva := False;
+
+      for classe := ClasseSPD to ClasseCVD do
       begin
-        if ladoSinalAcumulado = 1 then
-          cor := CorDoSinal(CorDivergenciaAcumuladoCompra, True)
-        else
-          cor := CorDoSinal(CorDivergenciaAcumuladoVenda, False);
+        compraAtiva := sinalCompra[classe] and (corCompraClasse[classe] >= 0);
+        vendaAtiva := sinalVenda[classe] and (corVendaClasse[classe] >= 0);
+        compraFluxoAtiva := compraFluxoAtiva or compraAtiva;
+        vendaFluxoAtiva := vendaFluxoAtiva or vendaAtiva;
+        // Preservar a classe habilitada vencedora, inclusive se sua cor foi desativada.
+        if (classeFluxo = 0) and (sinalCompra[classe] or sinalVenda[classe]) then
+        begin
+          classeFluxo := classe;
+          if sinalCompra[classe] and ((not sinalVenda[classe]) or compraAtiva) then
+            ladoFluxo := 1
+          else
+            ladoFluxo := -1;
+        end;
       end;
 
+      for classe := ClasseDV to ClasseIB do
+      begin
+        compraAtiva := sinalCompra[classe] and (corCompraClasse[classe] >= 0);
+        vendaAtiva := sinalVenda[classe] and (corVendaClasse[classe] >= 0);
+        compraPrecoAtiva := compraPrecoAtiva or compraAtiva;
+        vendaPrecoAtiva := vendaPrecoAtiva or vendaAtiva;
+        if (classePreco = 0) and (compraAtiva or vendaAtiva) then
+        begin
+          classePreco := classe;
+          if compraAtiva then
+            ladoPreco := 1
+          else
+            ladoPreco := -1;
+        end;
+      end;
+
+      cor := -1;
+      classePublicada := 0;
+      ladoPublicado := 0;
+      rotulo := "";
+      confluencia := False;
+      if (compraFluxoAtiva or compraPrecoAtiva) and (vendaFluxoAtiva or vendaPrecoAtiva) then
+      begin
+        cor := RGB(161, 161, 170);
+        rotulo := "CONFLITO";
+      end
+      else if classePreco > 0 then
+      begin
+        classePublicada := classePreco;
+        ladoPublicado := ladoPreco;
+        confluencia := ((ladoPreco = 1) and compraFluxoAtiva) or ((ladoPreco = -1) and vendaFluxoAtiva);
+        if agressaoAtualValida and barraConsecutiva and deltaAtualAcimaMedia
+          and (quantidadeAnterior > 0) and (Quantity > quantidadeAnterior) then
+          confluencia := confluencia or ((ladoPreco = 1) and (delta > 0)) or ((ladoPreco = -1) and (delta < 0));
+      end
+      else if classeFluxo > 0 then
+      begin
+        classePublicada := classeFluxo;
+        ladoPublicado := ladoFluxo;
+      end;
+
+      if classePublicada > 0 then
+      begin
+        if ladoPublicado = 1 then
+          cor := corCompraClasse[classePublicada]
+        else
+          cor := corVendaClasse[classePublicada];
+        rotulo := rotuloClasse[classePublicada];
+        if confluencia then
+          rotulo := rotulo + "+";
+      end;
+
+      fonteRotulo := TamanhoFonteRotulo;
+      if fonteRotulo < 5 then
+        fonteRotulo := 5
+      else if fonteRotulo > 20 then
+        fonteRotulo := 20;
+
+      // PUBLICACAO VISUAL
       if cor >= 0 then
+      begin
         PaintBar(cor);
+        if (ladoPublicado = 0) or MostrarRotulos then
+        begin
+          if ladoPublicado = 1 then
+            PlotText(rotulo, cor, 0, fonteRotulo)
+          else
+            PlotText(rotulo, cor, 2, fonteRotulo);
+        end;
+      end;
     end;
   end;
 end;
